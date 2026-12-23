@@ -21,9 +21,9 @@
 #include "log.h"
 #include "store.h"
 
-#define MAX_CONN 8
+#define MAX_CONN 32                        /* a phone opens six at a time for the pictures */
 #define CHUNK (64 * 1024)
-#define MOST 400
+#define MOST 2000
 
 static char code[6], about[120];
 static int lfd = -1, port, first, running;
@@ -62,7 +62,7 @@ static const char HEAD[] =
 "body{margin:0;background:#e9eef2;color:#0b1b26;font:18px/1.45 system-ui,sans-serif}main{max-width:760px;margin:0 auto;padding:28px 20px 60px}"
 "h1{font-size:34px;line-height:1.1;margin:0 0 18px}h2{font-size:20px;margin:48px 0 14px}a{color:inherit;text-decoration:none}a:focus-visible{outline:3px solid #0b1b26;outline-offset:3px}"
 ".me{display:flex;flex-wrap:wrap;gap:22px;align-items:center}.me img{width:230px;height:266px;border-radius:14px;image-rendering:auto}.go{display:inline-block;background:#0b1b26;color:#fff;font-weight:700;border-radius:12px;padding:18px 26px;font-size:20px}"
-".all{display:grid;grid-template-columns:repeat(auto-fill,minmax(112px,1fr));gap:12px}.all a{text-align:center;font-size:15px}.all img{display:block;width:100%;border-radius:10px;margin-bottom:4px}p{margin:10px 0}</style></head><body><main>";
+".all{display:grid;grid-template-columns:repeat(auto-fill,minmax(112px,1fr));gap:12px}.all a{text-align:center;font-size:15px}.all img{display:block;width:100%;height:auto;border-radius:10px;margin-bottom:4px}p{margin:10px 0}</style></head><body><main>";
 
 static void page(int fd)
 {
@@ -84,7 +84,7 @@ static void page(int fd)
     for (int i = 0; i < n; i++) {
         if (id[i] == first) continue;
         if (!others++) ADD("<h2>All the others</h2><div class=all>");
-        ADD("<a href='object-%03d.stl'><img src='object-%03d.bmp' alt=''>%d</a>", id[i], id[i], id[i]);
+        ADD("<a href='object-%03d.stl'><img loading=lazy width=128 height=148 src='object-%03d.bmp' alt=''>%d</a>", id[i], id[i], id[i]);
     }
     if (others) ADD("</div>");
     ADD("</main></body></html>");

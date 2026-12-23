@@ -31,6 +31,10 @@ A TrimUI Brick Pro app: a photo becomes a printable abstract object. What it doe
 - `make NOSDL=1 pretend && python3 test/app.py <photos> <folder>`: the whole app with picture files and a list of buttons, screens as pictures. SLOW=1.6 for slow computers.
 - `make reel`: the three ways at every moment.
 
+- `ONLY=wild WILD=470 SEED=2 python3 test/app.py ...`: random buttons for minutes. Build with TESTFLAGS="-fsanitize=address,undefined" for it; it found a read past the shadow map that nothing else did.
+- `-ffast-math` may round the same sum differently in a test and right after it. So limit the whole number used as an index, not the float.
+
 ## Where it stands
-0.1.0: everything works with the pretend camera. Never yet run on a real Brick Pro, never sliced or printed. First things to look at in fossil-log.txt there:
+0.2.0: tidied up. Buttons wait a moment on a new screen (`calm`), so eager hands don't skip the code; "Keeping it" shows before the card is written; Done goes back to the table if you came from there; stopping also stops light and shade; a chime when the object is ready; old logs are kept.
+0.1.0: the first whole one. Never yet run on a real Brick Pro, never sliced or printed. First things to look at in fossil-log.txt there:
 "a shape", "its light and shade", "the file" (how long each takes; guess: 10, 4 and 3 s) and "screen: ... ms of work each" (guess: 30 to 50 ms).

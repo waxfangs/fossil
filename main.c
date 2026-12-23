@@ -26,7 +26,7 @@
 #include "qr.h"
 #include "log.h"
 
-#define VERSION "0.1.0"
+#define VERSION "0.2.0"
 #define ROSE RGB(0xff9ec4)
 
 enum { CAM, FORM, MAKE, OBJ, TAKE, TABLE, WAIT };
@@ -47,6 +47,8 @@ static pthread_t work_th; static int working, job; static volatile int photo_rea
 static Work work; static Grid grid; static Thing thing; static uint32_t seed; static int open_id, open_way; static double ready_at, photo_at;
 
 static float part, yaw, spin_from; static double spin_at; static int kept, moved;     /* kept: its number, 0: not yet */
+static int keeping, from_table;                          /* keeping: being saved, the screen says so first; from_table: it goes back there */
+static float calm;                                       /* a new screen: buttons wait this long, so eager hands don't skip it */
 static uint8_t qr[QR_N][QR_N]; static char qr_url[64]; static int qr_ok;
 
 #define MOST 2000
@@ -62,7 +64,7 @@ static void say(const char *s) { snprintf(note, sizeof(note), "%s", s); note_at 
 static void go(int m)
 {
     static const char *N[] = { "camera", "form", "make", "object", "take", "table", "wait" };
-    mode = m; mode_at = T; drop_at = -100; if (T - note_at > .05) note_at = -100; dirty = 1; moved = 1; nlog("-> %s", N[m]);
+    mode = m; mode_at = T; drop_at = -100; calm = m == OBJ || m == TAKE ? .8f : m == CAM ? .5f : m == TABLE ? .25f : 0; if (T - note_at > .05) note_at = -100; dirty = 1; moved = 1; nlog("-> %s", N[m]);
 }
 
 /* ---------- letters and buttons ---------- */
@@ -121,6 +123,7 @@ static void *run(void *arg)
     nlog("a shape: %s, %s, %.0f mm, %d supports, %d tries, %.1f s", thing.body, thing.rules, thing.top, thing.v.spots, thing.tries, now_s() - t1); t1 = now_s();
     if (work.cancel) goto end;
     if (!show_object(&grid, &thing)) { failed = 1; goto end; }
+    if (work.cancel) goto end;
     nlog("its light and shade: %.1f s", now_s() - t1); t1 = now_s();
     READY(obj_ready); file_part = .05f;
     if (!grid_mesh(&grid, 1, &m)) { failed = 1; goto end; }
@@ -145,7 +148,7 @@ static void clear_all(void) { join(); show_clear(); free(grid.o); grid.o = NULL;
 static int begin(int what)
 {
     clear_all();
-    memset(&work, 0, sizeof(work)); photo_ready = obj_ready = file_ready = failed = ended = 0; file_part = 0; part = 0; ready_at = photo_at = -1; job = what;
+    memset(&work, 0, sizeof(work)); model_stop = &work.cancel; photo_ready = obj_ready = file_ready = failed = ended = 0; file_part = 0; part = 0; ready_at = photo_at = -1; job = what;
     working = !pthread_create(&work_th, NULL, run, NULL);
     if (!working) say("Not enough memory");
     return working;
@@ -153,7 +156,7 @@ static int begin(int what)
 static void new_object(void)
 {
     struct { double t; int p; } z = { now_s(), getpid() }; uint32_t h = seed * 31 + 7; for (size_t i = 0; i < sizeof(z); i++) h = (h ^ ((uint8_t *)&z)[i]) * 16777619u;
-    seed = h % 40000000; kept = 0;
+    seed = h % 40000000; kept = from_table = 0;
     if (store_free_mb() < 120) { say("The SD card is nearly full"); go(CAM); return; }
     if (begin(J_NEW)) go(FORM);
 }
@@ -180,10 +183,10 @@ static void draw_table(void)
         int x = sel % COLS * 128, y = y0 + (sel - first) / COLS * 148;
         for (int k = 0; k < 2; k++) { g_rect(x, y + k * 143, 128, 5, SKIN[way].ink, 1); g_rect(x + k * 123, y, 5, 148, SKIN[way].ink, 1); }
         snprintf(b, sizeof(b), "%d on the table", nids); g_text(36, 20, F(BIG), SKIN[way].ink, 1, b);
-        snprintf(b, sizeof(b), "Object %d", ids[sel]); g_text(SW - 36 - g_text_w(F(LOW), b), 32, F(LOW), SKIN[way].ink, 1, b);
-        bar(TABLE_BG, T - drop_at < 4 ? NULL : "Look", T - drop_at < 4 ? NULL : "Camera");
-        if (T - drop_at < 4) centre(SW / 2, SH - BAR / 2 - g_text_h(F(MID)) / 2, F(MID), SKIN[way].ink, "X again deletes it for good");
-        else { int w = button_w("Delete"); button(SW / 2 - w / 2, "X", "Delete"); }
+        if (nids > PAGE) snprintf(b, sizeof(b), "Object %d, page %d of %d", ids[sel], sel / PAGE + 1, (nids - 1) / PAGE + 1); else snprintf(b, sizeof(b), "Object %d", ids[sel]);
+        g_text(SW - 36 - g_text_w(F(LOW), b), 32, F(LOW), SKIN[way].ink, 1, b);
+        if (T - drop_at < 4) { bar(TABLE_BG, NULL, "Leave it"); button(36, "X", "Delete it for good"); }
+        else { bar(TABLE_BG, "Look", "Camera"); int w = button_w("Delete"); button(SW / 2 - w / 2, "X", "Delete"); }
     } else { head("Nothing on the table yet", "Objects you keep are put here"); bar(TABLE_BG, NULL, "Camera"); }
 }
 
@@ -218,7 +221,8 @@ static void draw_object(void)
     show_view(yaw, 0, moved); moved = 0;
     height(b, sizeof(b)); head(b, supports());
     uint32_t c = way == PIECES ? ROSE : SKIN[way].ground;
-    if (kept) { bar(c, "Take it", "Table"); choice(SW / 2, "Turn"); }
+    if (keeping) { strip(c); centre(SW / 2, SH - BAR / 2 - g_text_h(F(MID)) / 2, F(MID), SKIN[way].ink, "Keeping it"); }
+    else if (kept) { bar(c, "Take it", "Table"); choice(SW / 2, "Turn"); }
     else { bar(c, "Keep it", "Another"); int w = button_w("New photo"); button(SW / 2 - w / 2 + 6, "X", "New photo"); }
 }
 static void draw_take(void)
@@ -262,7 +266,7 @@ static void keep_it(void)
     show_thumb(big_thumb, 248, 288, ROSE);
     kept = store_keep(&grid, &thing, way, shot, th);
     if (!kept) { say("The SD card is full"); return; }
-    sel = 0; read_table();
+    sel = 0;
 }
 static void take_it(void)
 {
@@ -276,7 +280,15 @@ static void save_way(void) { FILE *f = fopen("settings.txt", "w"); if (f) { fpri
 static void buttons(float dt)
 {
     int p[B_COUNT];
-    for (int b = 0; b < B_COUNT; b++) { p[b] = in_pressed(b); if (p[b]) dirty = 1; }
+    for (int b = 0; b < B_COUNT; b++) { p[b] = in_pressed(b); if (p[b]) dirty = 1; if (b != B_MENU && T - mode_at < calm) p[b] = 0; }
+    if (mode == CAM || mode == TABLE) {                  /* the stick chooses too, and whatever is held goes on by itself */
+        static const int D[4] = { B_UP, B_DOWN, B_LEFT, B_RIGHT }; static int was = -1; static double next; float x, y; int now = -1; in_stick(&x, &y);
+        if (fabsf(x) > .4f || fabsf(y) > .4f) now = fabsf(x) > fabsf(y) ? (x < 0 ? 2 : 3) : (y < 0 ? 0 : 1);
+        int stick = now >= 0;
+        for (int i = 0; i < 4 && !stick; i++) if (in_held(D[i])) now = i;
+        if (now != was) { if (stick && T - mode_at >= calm) p[D[now]] = 1; next = T + .42; was = now; if (now >= 0) dirty = 1; }
+        else if (now >= 0 && mode == TABLE && T > next) { p[D[now]] = 1; next = T + .11; dirty = 1; }
+    }
     if (p[B_MENU]) { if (T - leave_at < 3) stop = 1; leave_at = T; }
     switch (mode) {
     case CAM:
@@ -294,34 +306,42 @@ static void buttons(float dt)
         if (mode == MAKE) {
             float to = IS(file_ready) ? 1 : fminf(.9f, file_part), most = dt / 5.5f;
             part += clampf(to - part, 0, most);
-            if (part > .9995f) { join(); spin_from = yaw = show_yaw(T - mode_at); spin_at = T; go(OBJ); }
+            if (part > .9995f) { join(); spin_from = yaw = show_yaw(T - mode_at); spin_at = T; snd_play(S_READY); go(OBJ); }
         }
         break;
     case OBJ: {
+        if (keeping) { if (keeping++ > 1) { keeping = 0; keep_it(); if (kept) take_it(); moved = 1; } break; }      /* (after the screen has said so) */
         float x, y; in_stick(&x, &y); (void)y; x += in_held(B_RIGHT) - in_held(B_LEFT) + in_held(B_R1) - in_held(B_L1);
         if (fabsf(x) > .05f) { yaw += clampf(x, -1, 1) * 2 * dt; moved = 1; spin_at = -100; }
-        if (p[B_A]) { if (!kept) keep_it(); if (kept) take_it(); }
+        if (p[B_A]) { if (kept) take_it(); else keeping = moved = 1; }
         else if (p[B_B]) { if (kept) { clear_all(); way = cam_way; show_way(way); read_table(); go(TABLE); } else { remove(NEW_STL); new_object(); } }
         else if (p[B_X] && !kept) discard();
         break; }
     case TAKE:
-        if (p[B_A] || p[B_B]) { send_stop(); clear_all(); way = cam_way; show_way(way); have_live = 0; go(CAM); }
+        if (p[B_A] || p[B_B]) { send_stop(); clear_all(); way = cam_way; show_way(way); have_live = 0; go(from_table ? TABLE : CAM); }
         break;
     case TABLE:
+        if (T - drop_at < 4) {                           /* really? */
+            if (p[B_X]) { store_drop(ids[sel]); nlog("object %d deleted", ids[sel]); read_table(); drop_at = -100; }
+            else if (p[B_A] || p[B_B]) drop_at = -100;
+            if (p[B_X] || p[B_A] || p[B_B]) break;
+        }
+        if (p[B_R1] && sel / PAGE < (nids - 1) / PAGE) { sel = (sel / PAGE + 1) * PAGE; drop_at = -100; }
+        if (p[B_L1] && sel >= PAGE) { sel = (sel / PAGE - 1) * PAGE; drop_at = -100; }
         if (p[B_RIGHT] && sel < nids - 1) { sel++; drop_at = -100; }
         if (p[B_LEFT] && sel > 0) { sel--; drop_at = -100; }
         if (p[B_DOWN] && nids) { sel = sel + COLS < nids ? sel + COLS : nids - 1; drop_at = -100; }
         if (p[B_UP] && sel >= COLS) { sel -= COLS; drop_at = -100; }
         if (p[B_B]) { have_live = 0; go(CAM); }
         else if (p[B_A] && nids) { open_id = ids[sel]; if (begin(J_OPEN)) go(WAIT); }
-        else if (p[B_X] && nids) { if (T - drop_at < 4) { store_drop(ids[sel]); nlog("object %d deleted", ids[sel]); read_table(); drop_at = -100; } else drop_at = T; }
+        else if (p[B_X] && nids) drop_at = T;
         break;
     case WAIT:
         if (!ended && working) break;
         if (job == J_OPEN) {
             join();
             if (failed) { clear_all(); go(TABLE); say("This one can't be opened"); }
-            else { way = open_way; kept = open_id; yaw = .5f; spin_at = -100; go(OBJ); }
+            else { way = open_way; kept = open_id; from_table = 1; yaw = .5f; spin_at = -100; go(OBJ); }
         } else discard();
         break;
     }
@@ -415,7 +435,7 @@ int main(void)
         if (!still) {
             draw();
             if (T - note_at < 4 && note[0]) { int l = g_text_w(F(MID), note); g_rect(SW / 2 - l / 2 - 30, 300, l + 60, 84, SKIN[way].ink, 1); centre(SW / 2, 342 - g_text_h(F(MID)) / 2, F(MID), way == SLICE ? SKIN[way].ground : SKIN[way].on, note); }
-            if (T - leave_at < 3) { const char *s = "MENU again to leave"; int l = g_text_w(F(MID), s); g_rect(SW / 2 - l / 2 - 30, 300, l + 60, 84, SKIN[way].ink, 1); centre(SW / 2, 342 - g_text_h(F(MID)) / 2, F(MID), way == SLICE ? SKIN[way].ground : SKIN[way].on, s); }
+            if (T - leave_at < 3) { const char *s = mode == OBJ && !kept ? "MENU again to leave without keeping it" : "MENU again to leave"; int l = g_text_w(F(MID), s); g_rect(SW / 2 - l / 2 - 30, 300, l + 60, 84, SKIN[way].ink, 1); centre(SW / 2, 342 - g_text_h(F(MID)) / 2, F(MID), way == SLICE ? SKIN[way].ground : SKIN[way].on, s); }
             dirty = 0;
             SDL_UpdateTexture(tex, NULL, screen, SW * 4);
             SDL_RenderClear(ren);

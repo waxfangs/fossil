@@ -7,7 +7,7 @@ app = os.path.abspath(os.path.join(os.path.dirname(__file__), '..', 'pretend'))
 shutil.rmtree(out, ignore_errors=True); os.makedirs(out + '/shots')
 UP, DOWN, LEFT, RIGHT, A, B, X, Y, L1, R1, START, MENU = 0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 12, 14
 P = sorted(glob.glob(src + '/*.ppm')); S = float(os.environ.get('SLOW', 1))
-bad = 0
+bad = 0; ONLY = os.environ.get('ONLY')          # ONLY=wild: nothing but the wild hands
 def check(what, ok):
     global bad
     print('  ok  ' if ok else '  FAIL', what); bad += not ok
@@ -22,52 +22,84 @@ class Run:
         self.act.append((self.t, 'quit')); self.act.sort(key=lambda a: a[0])
         open(out + '/show.txt', 'w').writelines(f'{t:.2f} {f}\n' for t, f in self.show)
         open(out + '/script.txt', 'w').writelines(f'{t:.2f} {a}\n' for t, a in self.act)
-        r = subprocess.run([app], cwd=out, env=dict(os.environ, SHOW='show.txt', SCRIPT='script.txt', SDL_VIDEODRIVER='dummy', SDL_AUDIODRIVER='dummy'), stdout=subprocess.DEVNULL, timeout=self.t + 120)
+        r = subprocess.run([app], cwd=out, env=dict(os.environ, SHOW='show.txt', SCRIPT='script.txt', SDL_VIDEODRIVER='dummy', SDL_AUDIODRIVER='dummy'), stdout=subprocess.DEVNULL, stderr=open(out + f"/err-{self.name}.txt", "w"), timeout=self.t + 120)
         log = open(out + '/fossil-log.txt').read(); shutil.copy(out + '/fossil-log.txt', f'{out}/log-{self.name}.txt')
         check(f'{self.name}: closed cleanly ({r.returncode})', r.returncode == 0); return log
 def stl(path):
     d = open(path, 'rb').read(); n = struct.unpack('<I', d[80:84])[0]; return n if len(d) == 84 + 50 * n else 0
 
-# nothing plugged in, an empty table
-r = Run('empty'); r.wait(1); r.shot('camera'); r.press(A); r.shot('no-camera'); r.press(Y); r.shot('table'); r.press(B); r.go()
-check('no object was made', not glob.glob(out + '/things/*'))
+def everything():
+    # nothing plugged in, an empty table
+    r = Run('empty'); r.wait(1); r.shot('camera'); r.press(A); r.shot('no-camera'); r.press(Y); r.shot('table'); r.press(B); r.go()
+    check('no object was made', not glob.glob(out + '/things/*'))
 
-got = []
-def visitor(at, name, start):
-    ask = urllib.request.build_opener(urllib.request.ProxyHandler({})).open
-    time.sleep(max(0, start + at - time.time()))
-    for _ in range(12):
-        try:
-            u = 'http://127.0.0.1:8080/' + open(out + '/send-code.txt').read().strip() + '/'
-            got.append((name, name.encode() in ask(u, timeout=5).read(), ask(u + name + '.stl', timeout=30).read(), ask(u + name + '.bmp', timeout=5).read())); return
-        except OSError: time.sleep(.5)
-# each way once, kept, and fetched by a phone
-r = Run('three'); r.see(P[0]); r.wait(1.5); start = time.time(); at = []
-for i, w in enumerate(('lift', 'slice', 'pieces')):
-    r.see(P[i % len(P)]); r.wait(1); r.shot(w + '-1-camera'); r.press(A, 0)
-    for k, d in enumerate((.35, .6, 1.2, 1.6, 1.2, .8, .6, .6)): r.wait(d * S); r.shot(f'{w}-2-form{k}')
-    r.wait(1.5 * S)
-    for k in range(4): r.wait(1.3 * S); r.shot(f'{w}-3-make{k}')
-    r.wait(9 * S); r.shot(w + '-4-object'); r.stick(.8); r.wait(.8); r.stick(0); r.wait(1); r.shot(w + '-5-turned')
-    r.press(A); r.wait(1.6); at.append(r.t); r.wait(3); r.shot(w + '-6-take'); r.press(A); r.wait(.6); r.press(RIGHT)
-r.press(Y); r.shot('table'); r.press(RIGHT); r.shot('table-2'); r.press(A); r.wait(3 * S); r.shot('opened'); r.press(A); r.wait(1.5); r.shot('opened-take'); r.press(A); r.wait(.5)
-r.press(Y); r.press(X); r.shot('delete'); r.press(X); r.shot('deleted'); r.press(B)
-for i, t in enumerate(at): threading.Thread(target=visitor, args=(t, f'object-{i + 1:03d}', time.time()), daemon=True).start()
-log = r.go()
-check('three objects were made', len(re.findall(r'^object \d+: ', log, re.M)) == 3)
-check('their files are whole', stl(out + '/STL/object-001.stl') > 1000 and stl(out + '/STL/object-003.stl') > 1000)
-check('no surface was open', 'open edges' not in log)
-check('all three got to the phone, with a picture', len(got) == 3 and all(g[1] and len(g[2]) > 50000 and g[3][:2] == b'BM' for g in got))
-check('one could be opened again', re.search(r'^object \d+ opened', log, re.M) is not None)
-check('one was deleted', len(glob.glob(out + '/things/*')) == 2 and len(glob.glob(out + '/STL/object-*')) == 2)
-check('it remembers the way', open(out + '/settings.txt').read().strip() == 'way = 0')
+    got = []
+    def visitor(at, name, start):
+        ask = urllib.request.build_opener(urllib.request.ProxyHandler({})).open
+        time.sleep(max(0, start + at - time.time()))
+        for _ in range(12):
+            try:
+                u = 'http://127.0.0.1:8080/' + open(out + '/send-code.txt').read().strip() + '/'
+                got.append((name, name.encode() in ask(u, timeout=5).read(), ask(u + name + '.stl', timeout=30).read(), ask(u + name + '.bmp', timeout=5).read())); return
+            except OSError: time.sleep(.5)
+    # each way once, kept, and fetched by a phone
+    r = Run('three'); r.see(P[0]); r.wait(1.5); start = time.time(); at = []
+    for i, w in enumerate(('lift', 'slice', 'pieces')):
+        r.see(P[i % len(P)]); r.wait(1); r.shot(w + '-1-camera'); r.press(A, 0)
+        for k, d in enumerate((.35, .6, 1.2, 1.6, 1.2, .8, .6, .6)): r.wait(d * S); r.shot(f'{w}-2-form{k}')
+        r.wait(1.5 * S)
+        for k in range(4): r.wait(1.3 * S); r.shot(f'{w}-3-make{k}')
+        r.wait(9 * S); r.shot(w + '-4-object'); r.stick(.8); r.wait(.8); r.stick(0); r.wait(1); r.shot(w + '-5-turned')
+        r.press(A); r.wait(1.6); at.append(r.t); r.wait(3); r.shot(w + '-6-take'); r.press(A); r.wait(.6); r.press(RIGHT)
+    r.press(Y); r.shot('table'); r.press(RIGHT); r.shot('table-2'); r.press(A); r.wait(3 * S); r.shot('opened'); r.press(A); r.wait(1.5); r.shot('opened-take'); r.press(A); r.wait(.5)
+    r.press(Y); r.press(X); r.shot('delete'); r.press(X); r.shot('deleted'); r.press(B)
+    for i, t in enumerate(at): threading.Thread(target=visitor, args=(t, f'object-{i + 1:03d}', time.time()), daemon=True).start()
+    log = r.go()
+    check('three objects were made', len(re.findall(r'^object \d+: ', log, re.M)) == 3)
+    check('their files are whole', stl(out + '/STL/object-001.stl') > 1000 and stl(out + '/STL/object-003.stl') > 1000)
+    check('no surface was open', 'open edges' not in log)
+    check('all three got to the phone, with a picture', len(got) == 3 and all(g[1] and len(g[2]) > 50000 and g[3][:2] == b'BM' for g in got))
+    check('one could be opened again', re.search(r'^object \d+ opened', log, re.M) is not None)
+    check('one was deleted', len(glob.glob(out + '/things/*')) == 2 and len(glob.glob(out + '/STL/object-*')) == 2)
+    check('it remembers the way', open(out + '/settings.txt').read().strip() == 'way = 0')
 
-# impatient hands: stopping everywhere, another one, throwing away
-r = Run('hands'); r.see(P[-1]); r.wait(1.2)
-for d in (.05, .7, 2.0, 4.5, 7.5, 9.5): r.press(A, d); r.press(B, 1.2 * S); r.press(RIGHT, .3)
-r.press(A, 0); r.wait(18 * S); r.shot('one'); r.press(B, 0); r.wait(18 * S); r.shot('another'); r.press(X); r.wait(1); r.shot('back')
-r.press(A, 3.5); r.press(MENU, .4); r.press(MENU, 5)
-log = r.go()
-check('stopping left nothing behind', not os.path.exists(out + '/STL/new.part') and len(glob.glob(out + '/STL/*')) == 2)
-check('it came back to the camera every time', log.count('-> camera') >= 7 and 'closed' in log)
+    # impatient hands: stopping everywhere, another one, throwing away
+    r = Run('hands'); r.see(P[-1]); r.wait(1.2)
+    for d in (.05, .7, 2.0, 4.5, 7.5, 9.5): r.press(A, d); r.press(B, 1.2 * S); r.press(RIGHT, .3)
+    r.press(A, 0); r.wait(18 * S); r.shot('one'); r.press(B, 0); r.wait(18 * S); r.shot('another'); r.press(X); r.wait(1); r.shot('back')
+    r.press(A, 3.5); r.press(MENU, .4); r.press(MENU, 5)
+    log = r.go()
+    check('stopping left nothing behind', not os.path.exists(out + '/STL/new.part') and len(glob.glob(out + '/STL/*')) == 2)
+    check('it came back to the camera every time', log.count('-> camera') >= 7 and 'closed' in log)
+    # eager hands: A again and again. It's kept once, and the code stays on the screen
+    n0 = len(glob.glob(out + '/things/*'))
+    r = Run('eager'); r.see(P[0]); r.wait(1.2); r.press(A, 0)
+    for _ in range(int(17 * S / .25)): r.press(A, .25)
+    r.go(); log = open(out + '/log-eager.txt').read(); m = re.search(r'-> object\n(.*?)(-> camera|closed)', log, re.S)
+    check('eager hands keep it once', len(glob.glob(out + '/things/*')) - n0 == len(re.findall(r'^\S*\s*object \d+: ', log, re.M)) >= 1)
+
+    # a table of 75: turning pages, holding on, looking at one and coming back to it
+    one = sorted(glob.glob(out + '/things/*'))[0]
+    for i in range(101, 173): shutil.copytree(one, f'{out}/things/{i}')
+    r = Run('many'); r.see(P[0]); r.wait(1); r.press(Y, .8); r.shot('page-1'); r.press(R1); r.shot('page-2'); r.stick(1); r.wait(2); r.stick(0); r.wait(.3); r.shot('held')
+    r.press(X); r.press(B); r.shot('left-alone'); r.press(A, 3 * S); r.press(A, 2.5); r.shot('take'); r.press(A, 1); r.shot('back-on-the-table'); r.press(B, 1)
+    log = r.go(); check('done goes back to the table', re.search(r'-> take.*?-> table.*?-> camera', log, re.S) is not None)
+    check('changing your mind deletes nothing', len(glob.glob(out + '/things/*')) >= 72 and 'deleted' not in log)
+
+if ONLY != 'wild': everything()
+
+# wild hands: any button at any moment (WILD=seconds)
+import random
+W = float(os.environ.get('WILD', 40)); seed = int(os.environ.get('SEED', 1)); random.seed(seed); before = {}
+r = Run('wild'); t = 0
+for i in range(int(W / 7) + 1): r.see(random.choice(P)); r.wait(7)
+end, r.t = r.t, 1.2; acts = 0
+while r.t < min(end, W) and acts < 3500:
+    q = random.random(); acts += 1
+    if q < .015: r.wait(random.uniform(6, 16) * S)          # sometimes someone just watches
+    elif q < .08: r.stick(random.uniform(-1, 1), random.uniform(-1, 1)); r.wait(random.uniform(.1, 1)); r.stick(0)
+    else: r.press(random.choice((A, A, A, A, B, B, X, Y, LEFT, RIGHT, UP, DOWN, L1, R1, START)), random.choice((.03, .1, .3, 1, 2.5)))
+r.stick(0); r.go(); log = open(out + '/log-wild.txt').read()
+ids = {os.path.basename(d) for d in glob.glob(out + '/things/*') if len(os.path.basename(d)) == 3 and int(os.path.basename(d)) < 100 or int(os.path.basename(d)) > 172}
+check(f'wild hands: {acts} doings, {log.count("a shape")} shapes, nothing half made', all(stl(f'{out}/STL/object-{i}.stl') > 1000 and len(glob.glob(f'{out}/things/{i}/*')) == 3 for i in ids) and not os.path.exists(out + '/STL/new.part') and "couldn't" not in log)
 sys.exit(bad > 0)

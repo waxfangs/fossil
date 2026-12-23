@@ -27,12 +27,14 @@ static int ray(const Sl *s, int nz, float x, float y, float z, const float *d)
 }
 enum { DIRS = 48 };
 static float dir[DIRS][3], sund[SUNS][3];
+volatile int *model_stop;
+#define STOPPED (model_stop && *model_stop)
 typedef struct { Model *o; const Sl *s; int nz; } Bake;
 static void bake(int b, void *arg)
 {
     Bake *J = arg; Model *o = J->o; const Mesh *m = &o->m;
     int from = (int)((int64_t)m->nv * b / 32), to = (int)((int64_t)m->nv * (b + 1) / 32);
-    for (int i = from; i < to; i++) {
+    for (int i = from; i < to && !STOPPED; i++) {
         const float *p = m->v + i * 3; float n[3] = { o->n[i * 3] / 127.f, o->n[i * 3 + 1] / 127.f, o->n[i * 3 + 2] / 127.f };
         float x = p[0] + n[0] * 1.7f, y = p[1] + n[1] * 1.7f, z = p[2] + n[2] * 1.7f, sum = 0, w = 0;
         if (z < .3f) z = .3f;
@@ -45,7 +47,7 @@ static void bake(int b, void *arg)
 static void bake_ground(int j, void *arg)
 {
     Bake *J = arg; Model *o = J->o;
-    for (int i = 0; i < FLOOR; i++) {
+    for (int i = 0; i < FLOOR && !STOPPED; i++) {
         float x = (i - FLOOR / 2 + .5f) * 2, y = (j - FLOOR / 2 + .5f) * 2, sum = 0, w = 0;
         for (int k = 0; k < DIRS; k++) { if (dir[k][2] < .1f) continue; w += dir[k][2]; if (!ray(J->s, J->nz, x, y, .6f, dir[k])) sum += dir[k][2]; }
         o->fsky[j * FLOOR + i] = (uint8_t)(sum / w * 255);
@@ -281,7 +283,10 @@ static float soft_at(const uint8_t *a, float x, float y)
 {
     x = x / 2 + FLOOR / 2 - .5f; y = y / 2 + FLOOR / 2 - .5f;
     if (x < 0 || y < 0 || x >= FLOOR - 1 || y >= FLOOR - 1) return 255;
-    int i = (int)x, j = (int)y; float f = x - i, g = y - j; const uint8_t *p = a + j * FLOOR + i;
+    int i = (int)x, j = (int)y;
+    if (i > FLOOR - 2) i = FLOOR - 2;                    /* (-ffast-math may round the test above and this one differently) */
+    if (j > FLOOR - 2) j = FLOOR - 2;
+    float f = x - i, g = y - j; const uint8_t *p = a + j * FLOOR + i;
     return (p[0] * (1 - f) + p[1] * f) * (1 - g) + (p[FLOOR] * (1 - f) + p[FLOOR + 1] * f) * g;
 }
 static void shade_rows(int j, void *arg)
@@ -312,7 +317,8 @@ static void ground_rows(int b, void *arg)
             float a = g0[x / 8] + (g1[x / 8] - g0[x / 8]) * fy, c = (g0[x / 8 + 1] + (g1[x / 8 + 1] - g0[x / 8 + 1]) * fy - a) / 8;
             for (int i = 0; i < 8; i++, a += c, U += du, V += dv) {
                 uint32_t q = J->bg;
-                if (hit && U >= 0 && V >= 0 && U < J->pw && V < J->ph) q = J->pic[(int)V * J->pw + (int)U];
+                int iu = (int)U, iv = (int)V;
+                if (hit && U >= 0 && V >= 0 && iu < J->pw && iv < J->ph) q = J->pic[iv * J->pw + iu];
                 int m = (int)a;
                 *o++ = m >= 255 ? q : 0xff000000u | (((q & 0xff00ff) * m >> 8) & 0xff00ff) | (((q & 0xff00) * m >> 8) & 0xff00);
             }

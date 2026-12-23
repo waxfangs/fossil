@@ -29,4 +29,5 @@ void ground_draw(const Model *o, const View *v, uint32_t bg, const uint32_t *pic
 /* the light on something facing (nx,ny,nz) in the object's own directions, for LIFT's columns: 0..1 is dark..bright */
 float sun_dir(const View *v, float *x, float *y);      /* where the sun stands around the object, radians */
 uint32_t lit(uint32_t c, float light);                 /* a colour in that much light (1: about its own brightness) */
+extern volatile int *model_stop;         /* set and not 0? Then light and shade aren't worked out any further, and the model is no use */
 #endif

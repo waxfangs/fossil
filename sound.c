@@ -36,10 +36,10 @@ static void make(int hz)
         lp += .25f * ((int)(r >> 16) / 32768.f - 1 - lp);
         wave[S_CLICK][i] = in * (.30f * lp * expf(-t * 420) + .26f * sinf(6.2832f * 1150 * t) * expf(-t * 160) + .16f * sinf(6.2832f * 520 * t) * expf(-t * 95));
     }
-    /* the round: two small bells, a fifth apart, the second one a little later */
-    len[S_ROUND] = hz * 1700 / 1000;
-    wave[S_ROUND] = calloc(len[S_ROUND], sizeof(float));
-    for (int i = 0; i < len[S_ROUND] && wave[S_ROUND]; i++) {
+    /* ready: two small bells, a fifth apart, the second one a little later */
+    len[S_READY] = hz * 1700 / 1000;
+    wave[S_READY] = calloc(len[S_READY], sizeof(float));
+    for (int i = 0; i < len[S_READY] && wave[S_READY]; i++) {
         float s = 0;
         for (int b = 0; b < 2; b++) {
             float t = i / (float)hz - b * .19f, f = b ? 880 : 587.33f;
@@ -47,8 +47,8 @@ static void make(int hz)
             float in = t < .004f ? t / .004f : 1;
             s += in * (.16f * sinf(6.2832f * f * t) * expf(-t * 3.6f) + .05f * sinf(6.2832f * f * 2.76f * t) * expf(-t * 9) + .03f * sinf(6.2832f * f * 5.4f * t) * expf(-t * 22));
         }
-        float left = (len[S_ROUND] - i) / (hz * .1f);
-        wave[S_ROUND][i] = s * (left < 1 ? left : 1);
+        float left = (len[S_READY] - i) / (hz * .1f);
+        wave[S_READY][i] = s * (left < 1 ? left : 1);
     }
 }
 
@@ -59,13 +59,13 @@ void snd_start(void)
     dev = SDL_OpenAudioDevice(NULL, 0, &want, &have, SDL_AUDIO_ALLOW_FREQUENCY_CHANGE | SDL_AUDIO_ALLOW_CHANNELS_CHANGE);
     if (!dev) { nlog("no sound: %s", SDL_GetError()); return; }
     make(have.freq);
-    if (!wave[S_CLICK] || !wave[S_ROUND]) { SDL_CloseAudioDevice(dev); dev = 0; return; }
+    if (!wave[S_CLICK] || !wave[S_READY]) { SDL_CloseAudioDevice(dev); dev = 0; return; }
     SDL_PauseAudioDevice(dev, 0);
     nlog("sound: %s, %d Hz, %d channels", SDL_GetCurrentAudioDriver(), have.freq, have.channels);
 }
 void snd_play(int which)
 {
-    nlog("sound: %s", which == S_CLICK ? "click" : "round complete");
+    nlog("sound: %s", which == S_CLICK ? "click" : "ready");
     if (!dev) return;
     SDL_LockAudioDevice(dev);
     int v = 0;

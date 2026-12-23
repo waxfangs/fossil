@@ -64,7 +64,11 @@ int store_keep(const Grid *g, const Thing *t, int way, const uint32_t *photo, co
         }
         free(b);
     }
-    if (!ok) { nlog("object %d couldn't be saved", id); store_drop(id); return 0; }
+    if (!ok) {
+        nlog("object %d couldn't be saved", id);
+        snprintf(p, sizeof(p), "STL/object-%03d.stl", id); rename(p, NEW_STL);          /* so it can be tried again */
+        store_drop(id); return 0;
+    }
     nlog("object %d: %s, %s, %.0f mm, %d supports", id, t->body, t->rules, t->top, t->v.spots);
     return id;
 }

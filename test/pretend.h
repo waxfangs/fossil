@@ -1,6 +1,6 @@
 /* for the tests on a computer: buttons from a list.
  * SCRIPT lines: "seconds press <button number>", "seconds stick x y", "seconds shot name", "seconds quit" */
-static struct { double t; char what[12], a[40], b[20]; int done; } act[400];
+static struct { double t; char what[12], a[40], b[20]; int done; } act[4000];
 static int nact = -1; static double act0; static float ps_x, ps_y;
 static void pretend_step(int shots)
 {
@@ -8,7 +8,7 @@ static void pretend_step(int shots)
         nact = 0; act0 = T;
         FILE *f = fopen(getenv("SCRIPT"), "r");
         char l[200];
-        while (f && fgets(l, sizeof(l), f)) if (sscanf(l, "%lf %11s %39s %19s", &act[nact].t, act[nact].what, act[nact].a, act[nact].b) >= 2) nact++;
+        while (f && nact < 4000 && fgets(l, sizeof(l), f)) if (sscanf(l, "%lf %11s %39s %19s", &act[nact].t, act[nact].what, act[nact].a, act[nact].b) >= 2) nact++;
         if (f) fclose(f);
     }
     for (int i = 0; i < nact; i++) {
