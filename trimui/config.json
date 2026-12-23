@@ -1,0 +1,6 @@
+{
+    "label": "Fossil",
+    "icon": "icon.png",
+    "launch": "launch.sh",
+    "description": "Photograph anything, get a weird object to print"
+}

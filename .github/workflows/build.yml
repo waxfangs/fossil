@@ -1,0 +1,79 @@
+name: Build Fossil
+
+on:
+  push:
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/cache@v4
+        id: ffcache
+        with:
+          path: third/ffmpeg-arm64
+          key: ffmpeg-6.1.2-arm64-${{ hashFiles('third/ffmpeg-config.sh', 'trimui/build-ffmpeg.sh') }}
+      - name: Build FFmpeg for the Brick Pro
+        if: steps.ffcache.outputs.cache-hit != 'true'
+        run: sh trimui/build-ffmpeg.sh
+      - name: Build FFmpeg for the camera test
+        run: |
+          sudo apt-get install -y -qq nasm >/dev/null
+          mkdir -p /tmp/ff && git clone -q --depth 1 -b n6.1.2 https://github.com/FFmpeg/FFmpeg /tmp/ff/src
+          . ./third/ffmpeg-config.sh
+          cd /tmp/ff/src && ./configure $FF_CONFIG --prefix=/tmp/ff/out >/dev/null && make -j"$(nproc)" >/dev/null 2>&1 && make install >/dev/null
+      - name: Test the camera with a pretend one
+        run: make camtest FF=/tmp/ff/out && (./camtest || ./camtest)
+      - name: Every object must be printable, whatever the photo
+        run: |
+          pip install -q --break-system-packages numpy scikit-image scikit-learn pillow
+          python3 test/photos.py /tmp/photos && make many && ./many - 12 /tmp/photos/*.ppm | tail -40
+      - name: The Wi-Fi page
+        run: sh test/sendtest.sh
+      - name: The whole app, with a pretend camera and pretend buttons
+        run: |
+          sudo apt-get install -y -qq libsdl2-dev >/dev/null
+          make pretend && SLOW=1.5 python3 test/app.py /tmp/photos /tmp/app
+      - uses: docker/setup-qemu-action@v3
+        with:
+          platforms: arm64
+      - name: Build for the Brick Pro
+        run: sh trimui/build-docker.sh
+      - name: Check what it needs from the system
+        run: |
+          echo "newest glibc symbol: $(objdump -T dist/Apps/FOSSIL/fossil 2>/dev/null | grep -o 'GLIBC_[0-9.]*' | sort -uV | tail -1)"
+          readelf -d dist/Apps/FOSSIL/fossil | grep NEEDED
+          readelf -h dist/Apps/FOSSIL/fossil | grep Machine
+          ls -la dist/Apps/FOSSIL/fossil
+      - name: Pack it
+        run: mkdir -p pack && cp -r dist/Apps pack/ && cp README.txt pack/ && cd pack && zip -qr ../FOSSIL.zip Apps README.txt && ls -la ../FOSSIL.zip
+      - uses: actions/upload-artifact@v4
+        with:
+          name: fossil
+          path: pack
+      - name: Put test builds (other branches) on the Releases page too
+        if: github.ref != 'refs/heads/main'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          V="v$(sed -n 's/^#define VERSION "\(.*\)"/\1/p' main.c)-${GITHUB_REF_NAME}"
+          if gh release view "$V" >/dev/null 2>&1; then
+            gh release upload "$V" FOSSIL.zip --clobber
+          else
+            gh release create "$V" FOSSIL.zip --prerelease --target "$GITHUB_SHA" --title "Fossil ${V#v} (test build)" --notes "Test build from the ${GITHUB_REF_NAME} branch. Unzip, then copy the Apps folder onto the Brick Pro's SD card (your objects stay)."
+          fi
+      - name: Put it on the Releases page
+        if: github.ref == 'refs/heads/main'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          V="v$(sed -n 's/^#define VERSION "\(.*\)"/\1/p' main.c)"
+          if gh release view "$V" >/dev/null 2>&1; then
+            gh release upload "$V" FOSSIL.zip --clobber
+          else
+            gh release create "$V" FOSSIL.zip --title "Fossil ${V#v}" --notes "Unzip, then copy the Apps folder onto the Brick Pro's SD card. See README.txt."
+          fi

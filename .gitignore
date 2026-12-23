@@ -1,0 +1,11 @@
+/fossil
+dist/
+/pretend
+/camtest
+/many
+/reel
+/sendtest
+/pack
+third/ffmpeg-arm64/
+*.o
+*-log.txt
