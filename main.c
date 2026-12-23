@@ -434,7 +434,7 @@ int main(void)
         if (mode == CAM) still = !fresh && !dirty && have_live; else if (mode == TABLE || mode == WAIT) still = !dirty; else if (mode == OBJ) still = !moved && show_sharp() && T - spin_at > 3.3; 
         if (!still) {
             draw();
-            if (T - note_at < 4 && note[0]) { int l = g_text_w(F(MID), note); g_rect(SW / 2 - l / 2 - 30, 300, l + 60, 84, SKIN[way].ink, 1); centre(SW / 2, 342 - g_text_h(F(MID)) / 2, F(MID), way == SLICE ? SKIN[way].ground : SKIN[way].on, note); }
+            if (T - note_at < 4 && note[0] && T - leave_at >= 3) { int l = g_text_w(F(MID), note); g_rect(SW / 2 - l / 2 - 30, 300, l + 60, 84, SKIN[way].ink, 1); centre(SW / 2, 342 - g_text_h(F(MID)) / 2, F(MID), way == SLICE ? SKIN[way].ground : SKIN[way].on, note); }
             if (T - leave_at < 3) { const char *s = mode == OBJ && !kept ? "MENU again to leave without keeping it" : "MENU again to leave"; int l = g_text_w(F(MID), s); g_rect(SW / 2 - l / 2 - 30, 300, l + 60, 84, SKIN[way].ink, 1); centre(SW / 2, 342 - g_text_h(F(MID)) / 2, F(MID), way == SLICE ? SKIN[way].ground : SKIN[way].on, s); }
             dirty = 0;
             SDL_UpdateTexture(tex, NULL, screen, SW * 4);
