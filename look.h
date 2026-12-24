@@ -24,6 +24,11 @@ void ink_make(Ink *k, const uint32_t *col, const float *cut, int cuts, float glo
 enum { L_PLAIN = 0, L_NET = 1, L_KEEPZ = 2 };          /* L_NET: white with the edges of its triangles. L_KEEPZ: goes on with the last drawing's depths */
 /* only what lies between lo and hi (mm). lift: how far each sheet has been raised, or NULL */
 void model_draw(const Model *o, const View *v, const Ink *k, int how, float lo, float hi, const float *lift);
+/* the next drawings bend the object: at every 2.5 mm of its height, how wide, how far turned, how high and how far aside. NULL: as it is */
+#define BENDS 72
+typedef struct { float size[BENDS], turn[BENDS], up[BENDS], aside[BENDS]; } Bend;
+void model_bend(const Bend *b);
+extern int ground_card;                  /* 1: the picture on the ground is a sheet of cardboard with an edge, 0: it has a shape of its own */
 /* the ground: one colour, with the object's shadow (o may be NULL). pic: a picture lying on it, pw x ph, 200 mm wide, or NULL. fade: the shadow's strength */
 void ground_draw(const Model *o, const View *v, uint32_t bg, const uint32_t *pic, int pw, int ph, float fade);
 /* the light on something facing (nx,ny,nz) in the object's own directions, for LIFT's columns: 0..1 is dark..bright */

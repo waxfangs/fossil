@@ -197,6 +197,8 @@ float sun_dir(const View *v, float *x, float *y)
     float a = atan2f(Y, X); return a < 0 ? a + 2 * (float)M_PI : a;
 }
 
+static const Bend *bend; int ground_card = 1;
+void model_bend(const Bend *b) { bend = b; }
 static float zb[SW * SH];
 static uint32_t *at_px;
 typedef struct { float x, y, d, l, h; } Pt;
@@ -207,10 +209,17 @@ static void corners(int b, void *arg)
     int from = (int)((int64_t)m->nv * b / 16), to = (int)((int64_t)m->nv * (b + 1) / 16);
     float c = cosf(v->yaw), s = sinf(v->yaw), cp = cosf(v->el), sp = sinf(v->el), hx = J->sx * .711f, hy = J->sy * .711f, cx = v->cx + v->jx, cy = v->cy + v->jy, zf = v->zoom * FAR;
     for (int i = from; i < to; i++) {
-        const float *p = m->v + i * 3; const int8_t *n = o->n + i * 3; Pt *q = J->p + i;
+        const float *p = m->v + i * 3; const int8_t *n = o->n + i * 3; Pt *q = J->p + i; float at[3], nx = n[0], ny = n[1], h = p[2] * 4;
+        if (bend) {
+            float f = p[2] * .4f; int k = f < 0 ? 0 : f > BENDS - 2 ? BENDS - 2 : (int)f; f -= k; if (f < 0) f = 0;
+#define B_(a) (bend->a[k] + (bend->a[k + 1] - bend->a[k]) * f)
+            float t = B_(turn), C = 1, S = 0, g = B_(size); if (t > 1e-3f || t < -1e-3f) { C = cosf(t); S = sinf(t); }
+            at[0] = (C * p[0] - S * p[1]) * g + B_(aside); at[1] = (S * p[0] + C * p[1]) * g; at[2] = B_(up); nx = C * n[0] - S * n[1]; ny = S * n[0] + C * n[1]; p = at;
+#undef B_
+        }
         float w = p[2] - v->mid + (J->lift ? J->lift[o->slab[i]] : 0), u = c * p[0] - s * p[1], d = s * p[0] + c * p[1], e = FAR + d * cp - w * sp, k = zf / e;
-        q->x = cx + u * k; q->y = cy - (w * cp + d * sp) * k; q->d = e; q->h = p[2] * 4;
-        float N = (hx * n[0] + hy * n[1] + SZ * n[2]) / 127, sun = o->sun[i * SUNS + J->a] + (o->sun[i * SUNS + J->b] - o->sun[i * SUNS + J->a]) * J->f, sky = o->sky[i] / 255.f;
+        q->x = cx + u * k; q->y = cy - (w * cp + d * sp) * k; q->d = e; q->h = h;
+        float N = (hx * nx + hy * ny + SZ * n[2]) / 127, sun = o->sun[i * SUNS + J->a] + (o->sun[i * SUNS + J->b] - o->sun[i * SUNS + J->a]) * J->f, sky = o->sky[i] / 255.f;
         float l = (N > 0 ? 1.75f * N * sun / 255 : 0) + (.80f + .18f * n[2] / 127) * (sky + (1 - sky) * .12f);
         l *= 255 / 2.6f; q->l = l > 255 ? 255 : l;
     }
@@ -335,7 +344,7 @@ void ground_draw(const Model *o, const View *v, uint32_t bg, const uint32_t *pic
     if (pic) {                                           /* the picture is as thick as cardboard */
         float w = 100, h = 100.f * ph / pw, q[4][2] = { { -w, -h }, { w, -h }, { w, h }, { -w, h } };
         par(16, ground_rows, &J);
-        for (int i = 0; i < 4; i++) {
+        for (int i = 0; i < 4 && ground_card; i++) {
             const float *A = q[i], *B = q[(i + 1) & 3]; float nx = B[1] - A[1], ny = A[0] - B[0], away = sinf(v->yaw) * nx + cosf(v->yaw) * ny;
             if (away >= 0) continue;
             float x0, y0, x1, y1, x2, y2, x3, y3;

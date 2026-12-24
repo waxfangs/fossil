@@ -3,7 +3,8 @@
 #include <string.h>
 #include "show.h"
 
-const Skin SKIN[WAYS] = { { RGB(0xe9eef2), RGB(0x0b1b26), RGB(0xffffff) }, { RGB(0xf8d4e2), RGB(0x182ceb), RGB(0xf8d4e2) }, { RGB(0xffd43b), RGB(0x17130f), RGB(0xffffff) } };
+const Skin SKIN[WAYS] = { { RGB(0xe9eef2), RGB(0x0b1b26), RGB(0xffffff) }, { RGB(0xf8d4e2), RGB(0x182ceb), RGB(0xf8d4e2) }, { RGB(0xffd43b), RGB(0x17130f), RGB(0xffffff) },
+    { RGB(0xe3dcf6), RGB(0x3b2163), RGB(0xffffff) }, { RGB(0xfbdccb), RGB(0x6b1c33), RGB(0xffffff) } };
 #define SKY  RGB(0x8fd6f7)
 #define ROSE RGB(0xff9ec4)
 #define HOT  RGB(0xff5c38)
@@ -13,7 +14,7 @@ static int way;
 static uint32_t photo[SW * SH], *pic;                   /* pic: half size, lies on the ground in LIFT */
 static const Grid *grid; static Thing thing;
 static Model body, sheets, net;
-static Ink ink;
+static Ink ink, plain;                                  /* plain: not painted yet (FOLD and MELT) */
 static float top;
 
 static float clamp(float v, float a, float b) { return v < a ? a : v > b ? b : v; }
@@ -34,8 +35,9 @@ void show_way(int w) { way = w; }
 
 static View look_from(float yaw)
 {
-    View v = { yaw, way == LIFT ? .52f : .25f, 0, SW / 2.f, 0, top / 2, 0, 0 };
-    if (way == LIFT) { v.zoom = clamp(560 / (top * .87f + 52), 2.6f, 3.9f); v.mid = top * .36f; v.cy = 366 + (top * .5f - v.mid) * v.zoom * .3f; }
+    int flat = way == LIFT || way > PIECES;              /* the photo lies under it, so it's seen from a little higher */
+    View v = { yaw, way == LIFT ? .52f : flat ? .43f : .25f, 0, SW / 2.f, 0, top / 2, 0, 0 };
+    if (flat) { v.zoom = clamp(560 / (top * .87f + 52), 2.6f, 3.9f); v.mid = top * .36f; v.cy = 366 + (top * .5f - v.mid) * v.zoom * .3f; }
     else { v.zoom = clamp(585 / (top * .97f + 34), 3, 6); v.cy = 352; }
     return v;
 }
@@ -350,9 +352,138 @@ static void make_pieces(double t, float part)
     model_draw(&body, &v, &ink, L_KEEPZ, h, 1e6f, NULL);
 }
 
-/* ---------- for all three ---------- */
+/* ---------- FOLD: a corner of the photo is mirrored round and round, and the pattern stands up ---------- */
 
-int show_photo(int w, const uint32_t *argb)
+static uint32_t *cloth; static int cloth_done;            /* half size, lies on the ground. It borrows SLICE's `stack` */
+static const float *ang, *rad; static int petals;          /* where every dot of it is, round the middle: borrowed from SLICE's `lum` and `far_` */
+typedef struct { float open, spin, in, cut; float cs[257][2]; } KJob;
+static void fold_rows(int b, void *arg)
+{
+    const KJob *J = arg; const float half = J->in; const uint32_t bg = SKIN[FOLD].ground;
+    for (int y = LH * b / 16; y < LH * (b + 1) / 16; y++) for (int x = 0; x < LW; x++) {
+        int i = y * LW + x; float r = rad[i], a = ang[i], k = J->open - (a < .5f ? a : 1 - a) * 2, u = x, v = y; uint32_t c;          /* a: 0..1 round; it opens like a fan, from the top to both sides */
+        if (k > 0) {
+            float t = a * 2 * petals + J->spin; int m = (int)t; t -= m; if (m & 1) t = 1 - t;
+            const float *q = J->cs[(int)(t * 256)]; float U = half + r * q[0] * .9f, V = half * .75f + r * q[1] * .9f;
+            U = fabsf(U); if (U > LW - 1) U = 2 * (LW - 1) - U; V = fabsf(V); if (V > LH - 1) V = 2 * (LH - 1) - V;
+            k = k >= .14f ? 1 : ease(k / .14f); u += (U - u) * k; v += (V - v) * k;
+        }
+        int U = u < 0 ? 0 : u > LW - 1 ? LW - 1 : (int)u, V = v < 0 ? 0 : v > LH - 1 ? LH - 1 : (int)v; c = pic[V * LW + U];
+        if (J->cut > 0) {                                /* its edge: petals, closing in from outside */
+            float t = a * petals + J->spin * .5f; t -= (int)t; float e = r - lerp(340, 186 + 14 * sinf(t * 2 * (float)M_PI), J->cut);
+            if (e > -1) c = e >= 0 ? bg : mix(c, bg, (int)((e + 1) * 256));
+            else if (e > -5) c = mix(c, bg, 120);
+        }
+        cloth[i] = c;
+    }
+}
+static void fold_cloth(double t, double since)
+{
+    static KJob J; float end = since < 0 ? 0 : (float)since, w = (float)t;
+    if (cloth_done) return;
+    J.open = ease((w - .35f) / 2.6f) * 1.16f; J.cut = since < 0 ? 0 : ease(end / 1.2f); J.in = 150 + 46 * sinf(w * .23f);
+    J.spin = 2 * petals + .16f * w; float base = .5f + .35f * sinf(w * .17f);
+    if (since >= 0) { static double at; if (since < .05) at = t - since; float s = (float)at + 1.2f * out3(end / 2.4f); J.in = 150 + 46 * sinf(s * .23f); J.spin = 2 * petals + .16f * s; base = .5f + .35f * sinf(s * .17f); if (since > 2.5) cloth_done = 1; }
+    for (int i = 0; i <= 256; i++) { float a = base + (float)M_PI / petals * i / 256; J.cs[i][0] = cosf(a); J.cs[i][1] = sinf(a); }
+    par(16, fold_rows, &J);
+}
+static View tip_over(double since)                       /* from straight above, where the photo fills the screen, down to where the object is looked at */
+{
+    View to = look_from(.5f), v = { 0, (float)M_PI / 2 - .001f, SW / 200.f, SW / 2, SH / 2, 0, 0, 0 };
+    float k = since < 0 ? 0 : ease((float)since / 1.7f);
+    v.el = lerp(v.el, to.el, k); v.yaw = lerp(0, to.yaw, k); v.zoom = lerp(v.zoom, to.zoom, k); v.cy = lerp(v.cy, to.cy, k); v.mid = lerp(0, to.mid, k);
+    return v;
+}
+static int form_fold(double t, double since)
+{
+    fold_cloth(t, since); View v = tip_over(since); float up = since < 0 ? 0 : ease(((float)since - .7f) / 1.7f); static Bend b;
+    ground_card = 0; ground_draw(since < 0 ? NULL : &body, &v, SKIN[FOLD].ground, cloth, LW, LH, up); ground_card = 1;
+    if (up <= .004f) return 0;
+    for (int i = 0; i < BENDS; i++) {                    /* it stands up out of the pattern and unwinds, the top last */
+        float z = i * 2.5f, q = ease(((float)since - .7f - .5f * z / (top + 1)) / 1.35f);
+        b.up[i] = z * (.02f + .98f * up); b.turn[i] = (1 - q) * 2.6f * (.25f + z / (top + 1)); b.size[i] = .25f + .75f * q; b.aside[i] = 0;
+    }
+    model_bend(since < 2.7 ? &b : NULL); model_draw(&body, &v, &ink, L_PLAIN, -1, 1e6f, NULL); model_bend(NULL);
+    return since > 3;
+}
+/* painted up to a height, plain above it, and the shape gives a little there: FOLD turns, MELT swells */
+static void make_soft(double t, float part)
+{
+    View v = look_from(.5f); static Bend b; float h = part * (top + 6) - 3, on = ease((float)t / .8f) * (1 - ease((part - .94f) / .06f));
+    for (int i = 0; i < BENDS; i++) {
+        float z = i * 2.5f, e = (z - h) / 9, g = expf(-e * e) * on;
+        b.up[i] = z; b.aside[i] = way == MELT ? on * 1.6f * sinf(z * .06f - (float)t * 1.5f) * z / (top + 1) : 0; b.size[i] = 1 + (way == MELT ? .13f : .06f) * g; b.turn[i] = way == FOLD ? on * .30f / (1 + expf(-e)) - on * .30f : 0;
+    }
+    if (way == FOLD) for (int i = 0; i < BENDS; i++) b.turn[i] = -b.turn[i];
+    ground_card = 0; ground_draw(&body, &v, SKIN[way].ground, cloth, LW, LH, 1); ground_card = 1;
+    model_bend(on > .001f ? &b : NULL);
+    model_draw(&body, &v, &ink, L_PLAIN, -1, h, NULL); if (h < top) model_draw(&body, &v, &plain, L_KEEPZ, h, 1e6f, NULL);
+    model_bend(NULL);
+}
+
+/* ---------- MELT: the photo hangs like silk, slides down, and the object flows up behind it ---------- */
+
+typedef struct { float u, v, l; } Knot;
+static Knot knots[TOPH / 8 + 2][SW / 8 + 1]; static short hem[SW];
+typedef struct { float t, on, fall; } SilkJob;
+static void silk_knots(int j, void *arg)
+{
+    const SilkJob *J = arg; float t = J->t, y = j * 8, w = J->on;
+    for (int i = 0; i <= SW / 8; i++) {
+        float x = i * 8, d = y / SH, a = x * .021f + 1.3f * sinf(y * .0042f + t * .31f) + .9f * sinf(x * .0052f - t * .23f), b = x * .047f + 1.1f * sinf(y * .0061f - t * .27f + 2), s = sinf(a), c = cosf(a), e = cosf(b); Knot *k = &knots[j][i];
+        k->u = x + w * (30 * s * (.4f + d) + 11 * sinf(b)); k->v = y - J->fall + w * (26 * sinf(a * .5f + t * .4f) * (.3f + d) - 16 * d * (1 + c));
+        k->l = 256 * (1 + w * (.36f * c + .20f * e) * (.6f + .6f * d));
+    }
+}
+static void silk_rows(int b, void *arg)
+{
+    (void)arg;
+    for (int y = TOPH * b / 16; y < TOPH * (b + 1) / 16; y++) {
+        const Knot *p = knots[y / 8], *q = knots[y / 8 + 1]; float f = (y & 7) / 8.f; uint32_t *o = px + y * SW;
+        for (int i = 0; i < SW / 8; i++, p++, q++) {
+#define L_(m, n) (p[n].m + (q[n].m - p[n].m) * f)
+            float u0 = L_(u, 0), v0 = L_(v, 0), l0 = L_(l, 0); int u = (int)(u0 * 4096), v = (int)(v0 * 4096), l = (int)(l0 * 64), du = (int)((L_(u, 1) - u0) * 512), dv = (int)((L_(v, 1) - v0) * 512), dl = (int)((L_(l, 1) - l0) * 8);
+#undef L_
+            for (int x = i * 8; x < i * 8 + 8; x++, u += du, v += dv, l += dl) {
+                if (y < hem[x]) continue;
+                int U = u >> 12, V = v >> 12, g = l >> 6; U = U < 0 ? -U : U >= SW ? 2 * SW - 1 - U : U; V = V < 0 ? -V : V >= SH ? 2 * SH - 1 - V : V; if (V < 0) V = 0; if (V >= SH) V = SH - 1;
+                uint32_t c = photo[V * SW + U]; if (y < hem[x] + 3) g = g * 5 / 4;
+                int R_ = (int)(c >> 16 & 255) * g >> 8, G_ = (int)(c >> 8 & 255) * g >> 8, B_ = (int)(c & 255) * g >> 8;
+                o[x] = 0xff000000u | (uint32_t)(R_ > 255 ? 255 : R_) << 16 | (uint32_t)(G_ > 255 ? 255 : G_) << 8 | (uint32_t)(B_ > 255 ? 255 : B_);
+            }
+        }
+    }
+}
+static void pool(void)                                   /* what's left of the silk, on the ground round its feet */
+{
+    if (cloth_done) return;
+    for (int y = 0; y < LH; y++) for (int x = 0; x < LW; x++) {
+        float X = x - LW / 2 + .5f, Y = y - LH / 2 + .5f, r = hypotf(X, Y), a = atan2f(Y, X), e = r - (158 + 15 * sinf(3 * a + 1) + 9 * sinf(5 * a + 2) + 4 * sinf(11 * a)), g = sinf(a * 16 + 3 * sinf(r * .03f + a * 2)) * clamp((r - 40) / 90, 0, 1); uint32_t c = SKIN[MELT].ground;
+        if (e < 0) { float s = 1 + .055f * r / 60 * sinf(a * 8); int u = (int)(LW / 2 + X * 1.5f * s), v = (int)(LH / 2 + Y * 1.18f * s); u = u < 0 ? 0 : u >= LW ? LW - 1 : u; v = v < 0 ? 0 : v >= LH ? LH - 1 : v; uint32_t q = lamp(pic[v * LW + u], 1.95f * (1 + .22f * g)); c = e > -1 ? mix(c, q, (int)(-e * 256)) : e > -4 ? mix(q, RGB(0xffffff), 50) : q; }
+        cloth[y * LW + x] = c;
+    }
+    cloth_done = 1;
+}
+static int form_melt(double t, double since)
+{
+    float s = (float)since, go = since < 0 ? 0 : ease(s / 2.5f); SilkJob J = { (float)t, ease(((float)t - .2f) / 1.8f), go * go * 260 };
+    for (int x = 0; x < SW; x++) hem[x] = since < 0 ? 0 : (short)(lerp(-130, TOPH + 130, go) + 46 * sinf(x * .0083f + 1.1f) + 24 * sinf(x * .021f + (float)t * .9f) + 9 * fabsf(sinf(x * .034f)) );
+    if (since >= 0) {
+        View v = look_from(.5f); static Bend b; float up = ease((s - .5f) / 2.1f); pool();
+        ground_card = 0; ground_draw(&body, &v, SKIN[MELT].ground, cloth, LW, LH, up); ground_card = 1;
+        for (int i = 0; i < BENDS; i++) {                /* it's drawn up like something soft, and sways until it stands */
+            float z = i * 2.5f, k = z / (top + 1), q = ease((s - .5f - .35f * k) / 1.9f), r = 1 - q;
+            b.up[i] = z * (.08f + .92f * up); b.size[i] = 1 + r * (.55f * (1 - k) - .45f * k); b.turn[i] = r * .8f * k; b.aside[i] = r * 13 * k * sinf(z * .035f - s * 2.2f);
+        }
+        if (up > .01f) { model_bend(s < 2.95f ? &b : NULL); model_draw(&body, &v, &ink, L_PLAIN, -1, 1e6f, NULL); model_bend(NULL); }
+    }
+    if (go < 1) { par(TOPH / 8 + 2, silk_knots, &J); par(16, silk_rows, &J); }
+    return since > 3.1;
+}
+
+/* ---------- for all of them ---------- */
+
+int show_photo(int w, const uint32_t *argb, int sides)
 {
     show_way(w); lights();
     if (!pic) pic = malloc(SW * SH);
@@ -362,7 +493,7 @@ int show_photo(int w, const uint32_t *argb)
     if (!pic || !lum || !far_ || !stack) return 0;
     memcpy(photo, argb, sizeof(photo));
     for (int y = 0; y < SH / 2; y++) for (int x = 0; x < SW / 2; x++) { const uint32_t *p = photo + y * 2 * SW + x * 2; pic[y * SW / 2 + x] = mix(mix(p[0], p[1], 128), mix(p[SW], p[SW + 1], 128), 128); }
-    have_far = 0; stacked = -1;
+    have_far = 0; stacked = -1; cloth = stack; cloth_done = 0;
     if (w == LIFT) {
         Rnd r; rnd_seed(&r, 7, 7); float lo = 1, hi = 0;
         for (int j = 0; j < CY; j++) for (int i = 0; i < CX; i++) { int k = j * CX + i; ccol[k] = avg(photo, i * SW / CX, j * SH / CY, (i + 1) * SW / CX, (j + 1) * SH / CY, SW); clum[k] = light_of(ccol[k]); lo = fminf(lo, clum[k]); hi = fmaxf(hi, clum[k]); cjit[k] = rf(&r); }
@@ -376,7 +507,11 @@ int show_photo(int w, const uint32_t *argb)
         for (int i = 0; i < LW * LH; i++) lum[i] = (lum[i] - lo) / (hi - lo + .05f);
         for (int i = 0; i < 1024; i++) WAVE[i] = (uint8_t)(127.5f + 127 * sinf(i * 2 * (float)M_PI / 1024));
         free(t);
-    } else return bits_make();
+    } else if (w == PIECES) return bits_make();
+    else if (w == FOLD) {
+        Rnd r; rnd_seed(&r, 13, photo[SW * 300 + 500]); petals = sides > 1 && sides < 20 ? sides : ri(&r, 3, 8); ang = lum; rad = far_;
+        for (int y = 0; y < LH; y++) for (int x = 0; x < LW; x++) { float X = x - LW / 2 + .5f, Y = y - LH / 2 + .5f, a = atan2f(X, -Y) / (2 * (float)M_PI); far_[y * LW + x] = hypotf(X, Y); lum[y * LW + x] = clamp(a < 0 ? a + 1 : a, 0, .99999f); }
+    }
     return 1;
 }
 int show_object(const Grid *g, const Thing *t)
@@ -399,10 +534,11 @@ int show_object(const Grid *g, const Thing *t)
         memcpy(ink.lut[1], other_.lut[0], sizeof(ink.lut[1]));
         for (int i = 0; i < 720; i++) ink.band[i] = (uint8_t)(1 - ((int)(i * .25f / 2.2f) & 1));
     } else ink_make(&ink, t->col, t->cut, t->cuts, 0);
+    if (way > PIECES) { uint32_t c = mix(SKIN[way].ground, RGB(0xffffff), 170); ink_make(&plain, &c, NULL, 0, 0); }
     return 1;
 }
-int show_form(double t, double since) { return way == LIFT ? form_lift(t, since) : way == SLICE ? form_slice(t, since) : form_pieces(t, since); }
-void show_make(double t, float p) { if (way == LIFT) make_lift(t, p); else if (way == SLICE) make_slice(t, p); else make_pieces(t, p); }
+int show_form(double t, double since) { return way == LIFT ? form_lift(t, since) : way == SLICE ? form_slice(t, since) : way == PIECES ? form_pieces(t, since) : way == FOLD ? form_fold(t, since) : form_melt(t, since); }
+void show_make(double t, float p) { if (way == LIFT) make_lift(t, p); else if (way == SLICE) make_slice(t, p); else if (way == PIECES) make_pieces(t, p); else make_soft(t, p); }
 
 static uint16_t *sum; static int nsum;
 int show_sharp(void) { return nsum >= 8; }
@@ -415,7 +551,8 @@ void show_view(float yaw, float small, int fresh)
     if (fresh || !sum) nsum = 0;
     if (nsum >= 8) return;
     v.jx = jx[nsum]; v.jy = jy[nsum];
-    ground_draw(&body, &v, bg, way == LIFT ? pic : NULL, SW / 2, SH / 2, 1);
+    if (way > PIECES && !cloth_done) { if (way == MELT) pool(); else fold_cloth(6, 6); }         /* (opened from the table: it didn't see it form) */
+    ground_card = way == LIFT; ground_draw(&body, &v, bg, way == LIFT ? pic : way > PIECES ? cloth : NULL, SW / 2, SH / 2, 1); ground_card = 1;
     model_draw(&body, &v, &ink, L_PLAIN, -1, 1e6f, NULL);
     nsum++;
     if (!sum) return;
@@ -451,4 +588,4 @@ void show_live(const uint32_t *a)
     static int col[SW]; if (!col[SW - FRAME - 1]) for (int x = FRAME; x < SW - FRAME; x++) col[x] = (int)((x - FRAME) / FS);
     for (int y = FRAME; y < TOPH; y++) { const uint32_t *r = a + (int)((y - FRAME) / FS) * SW; uint32_t *o = px + y * SW; for (int x = FRAME; x < SW - FRAME; x++) o[x] = r[col[x]]; }
 }
-void show_clear(void) { model_free(&body); model_free(&sheets); model_free(&net); bits_free(); grid = NULL; have_far = 0; stacked = -1; nsum = 0; }
+void show_clear(void) { model_free(&body); model_free(&sheets); model_free(&net); bits_free(); grid = NULL; have_far = 0; stacked = -1; nsum = 0; cloth_done = 0; }

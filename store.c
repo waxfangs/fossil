@@ -133,7 +133,7 @@ int store_load(int id, Grid *g, Thing *t, int *way, uint32_t *photo)
     if (!ok) { free(g->o); g->o = NULL; return 0; }
     grid_soften(g);
     h.t.body[sizeof(h.t.body) - 1] = h.t.rules[sizeof(h.t.rules) - 1] = 0;
-    *t = h.t; *way = h.way < 0 || h.way > 2 ? 0 : h.way;
+    *t = h.t; *way = h.way < 0 || h.way >= WAYS ? 0 : h.way;
     return 1;
 }
 int store_thumb(int id, uint32_t *o) { char p[100]; snprintf(p, sizeof(p), "things/%03d/thumb.raw", id); return get_file(p, o, THUMB_W * THUMB_H * 4); }

@@ -87,6 +87,13 @@ void photo_read(Photo *P, const uint8_t *rgb, int W, int H)
     blur(P->g, TN, TN, .8f); norm(P->g, TN * TN, .02f, .98f);
     for (int i = 0; i < 24; i++) { float v = 0; int a = i * TN / 24, b = (i + 1) * TN / 24; for (int y = a; y < b; y++) for (int x = 0; x < TN; x++) v += P->g[y * TN + x]; P->row[i] = v / ((b - a) * TN); }
     norm(P->row, 24, 0, 1);
+    memcpy(P->hill, P->g, sizeof(P->g)); blur(P->hill, TN, TN, 3.2f);
+    { float lo = 9, hi = -9; Rnd q; rnd_seed(&q, P->seed, 17); for (int i = 0; i < TN * TN; i++) { lo = fminf(lo, P->hill[i]); hi = fmaxf(hi, P->hill[i]); }
+      if (hi - lo < .02f) { float a = ru(&q, 1.5f, 3), b = ru(&q, 1.5f, 3), c0 = ru(&q, 0, 6), d = ru(&q, 0, 6); for (int i = 0; i < TN * TN; i++) { float u = (i % TN) / 64.f, v = (i / TN) / 64.f; P->hill[i] = sinf(u * a + c0 + sinf(v * b)) + sinf(v * a + d + 1.3f * sinf(u * b + c0)); } }   /* nothing to see: soft waves of its own */
+      norm(P->hill, TN * TN, .01f, .99f);
+      static int many[257]; memset(many, 0, sizeof(many)); for (int i = 0; i < TN * TN; i++) many[1 + (int)(fminf(1, fmaxf(0, P->hill[i])) * 255)]++;       /* half as it is, half by rank: dark photos get hills too */
+      for (int i = 0; i < 256; i++) many[i + 1] += many[i];
+      for (int i = 0; i < TN * TN; i++) { float h = fminf(1, fmaxf(0, P->hill[i])); P->hill[i] = .5f * h + .5f * many[(int)(h * 255)] / (TN * TN); } }
     /* its six colours */
     for (int k = 0; k < 3; k++) blur(c[k], w, h, 1.7f);
     for (int i = 0; i < n; i++) { float q[3] = { c[0][i], c[1][i], c[2][i] }; lab(q, L + i * 3); }

@@ -9,3 +9,5 @@ dist/
 third/ffmpeg-arm64/
 *.o
 *-log.txt
+joints
+sheet

@@ -2,14 +2,13 @@
 #ifndef SHOW_H
 #define SHOW_H
 #include "look.h"
-enum { LIFT, SLICE, PIECES, WAYS };
 #define BAR 92                                  /* the strip with the buttons, at the bottom */
 #define PH SH                                   /* the photo fills the screen: 1024 x 768 */
 typedef struct { uint32_t ground, ink, on; } Skin;                /* behind everything; letters; letters on the round buttons */
 extern const Skin SKIN[WAYS];
 
 /* on the worker's thread: gets the picture ready, then the object */
-int  show_photo(int way, const uint32_t *argb);     /* SW x SH */
+int  show_photo(int way, const uint32_t *argb, int sides);     /* SW x SH. sides: how often FOLD mirrors it (0: as you like) */
 int  show_object(const Grid *g, const Thing *t);    /* keeps the grid's address: don't free it before show_clear */
 /* on the screen's thread. t: seconds since it began; since: seconds since the object was ready, or -1. 1: it's done */
 int  show_form(double t, double since);

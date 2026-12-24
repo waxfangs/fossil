@@ -1,6 +1,6 @@
 /* FOSSIL - photograph anything with the Brick Pro, and it turns into a weird object you can print.
  *
- *   CAM     the camera; left and right choose the way: LIFT, SLICE or PIECES
+ *   CAM     the camera; left and right choose the way: LIFT, SLICE, PIECES, FOLD or MELT
  *   FORM    the photo changes into the object
  *   MAKE    the object becomes a file for the printer
  *   OBJ     the object, to turn around. Keep it, or make another
@@ -26,7 +26,7 @@
 #include "qr.h"
 #include "log.h"
 
-#define VERSION "0.3.0"
+#define VERSION "0.4.0"
 #define ROSE RGB(0xff9ec4)
 
 enum { CAM, FORM, MAKE, OBJ, SEND, TABLE, WAIT };
@@ -37,7 +37,7 @@ static char note[120];
 static uint32_t screen[SW * SH], live[SW * SH], shot[SW * SH];
 static int have_live, dirty = 1;
 static CamInfo ci;
-static const char *WAY[WAYS] = { "LIFT", "SLICE", "PIECES" };
+static const char *WAY[WAYS] = { "LIFT", "SLICE", "PIECES", "FOLD", "MELT" };
 
 /* the work, on its own thread. READY: the screen may only see the flag after everything it stands for (the Brick's chip shuffles that otherwise) */
 #define READY(f) do { __sync_synchronize(); f = 1; } while (0)
@@ -68,7 +68,7 @@ static void go(int m)
 /* ---------- letters and buttons ---------- */
 
 static uint32_t ground;                                  /* what's behind the buttons now */
-static int F(int size) { return way * 3 + size; }
+static int F(int size) { return (way > PIECES ? LIFT : way) * 3 + size; }
 static void centre(int cx, int y, int f, uint32_t c, const char *s) { g_text(cx - g_text_w(f, s) / 2, y, f, c, 1, s); }
 static void head(const char *big, const char *low)
 {
@@ -80,7 +80,7 @@ static int button_w(const char *what) { return 52 + 13 + g_text_w(F(MID), what);
 static void button(int x, const char *b, const char *what)
 {
     int y = SH - BAR / 2; uint32_t c = SKIN[way].ink, on = way == SLICE ? ground : SKIN[way].on;
-    if (way == LIFT) g_disc(x + 26, y, 25.5f, c, 1);
+    if (way == LIFT || way > PIECES) g_disc(x + 26, y, 25.5f, c, 1);
     else { int r = way == SLICE ? 12 : 8; g_rect(x + r, y - 26, 52 - 2 * r, 52, c, 1); g_rect(x, y - 26 + r, 52, 52 - 2 * r, c, 1); for (int k = 0; k < 4; k++) g_disc(x + (k & 1 ? 51 - r : r), y + (k & 2 ? 25 - r : r - 26), r, c, 1); }
     centre(x + 26, y - g_text_h(F(MID)) / 2, F(MID), on, b);
     g_text(x + 65, y - g_text_h(F(MID)) / 2, F(MID), c, 1, what);
@@ -101,23 +101,24 @@ static void bar(uint32_t c, const char *a, const char *b)
 
 /* ---------- the work ---------- */
 
+static int sides_of(const Thing *t) { const char *s = strrchr(t->rules, ','); int n = 0; return s && sscanf(s, ", %d sides", &n) == 1 ? n : 0; }
 static void *run(void *arg)
 {
     (void)arg; double t0 = now_s(), t1; static Photo P; Mesh m = { 0, 0, NULL, NULL }; uint8_t *rgb = NULL;
     if (job == J_OPEN) {
-        if (!store_load(open_id, &grid, &thing, &open_way, shot) || !show_photo(open_way, shot) || !show_object(&grid, &thing)) failed = 1;
+        if (!store_load(open_id, &grid, &thing, &open_way, shot) || !show_photo(open_way, shot, sides_of(&thing)) || !show_object(&grid, &thing)) failed = 1;
         nlog("object %d %s, %.1f s", open_id, failed ? "couldn't be opened" : "opened", now_s() - t0);
         if (!failed) READY(obj_ready);
         READY(ended);
         return NULL;
     }
-    if (!show_photo(way, shot)) { failed = 1; goto end; }
+    if (!show_photo(way, shot, fold_sides(seed))) { failed = 1; goto end; }
     READY(photo_ready);
     if (!(rgb = malloc(SW * SH * 3))) { failed = 1; goto end; }
     for (int i = 0; i < SW * SH; i++) { rgb[i * 3] = shot[i] >> 16; rgb[i * 3 + 1] = shot[i] >> 8; rgb[i * 3 + 2] = shot[i]; }
     photo_read(&P, rgb, SW, SH);
     free(rgb); rgb = NULL; t1 = now_s();
-    if (!engine_make(&P, seed, &work, &grid, &thing)) { failed = !work.cancel; goto end; }
+    if (!engine_make(&P, way, seed, &work, &grid, &thing)) { failed = !work.cancel; goto end; }
     nlog("a shape: %s, %s, %.0f mm, %d supports, %d tries, %.1f s", thing.body, thing.rules, thing.top, thing.v.spots, thing.tries, now_s() - t1); t1 = now_s();
     if (work.cancel) goto end;
     if (!show_object(&grid, &thing)) { failed = 1; goto end; }
@@ -281,7 +282,7 @@ static void buttons(float dt)
         if (p[B_B]) { work.cancel = 1; go(WAIT); break; }
         if (failed) { say(failed == 2 ? "The SD card is full" : "That didn't work out. Try again"); discard(); break; }
         if (IS(photo_ready) && photo_at < 0) photo_at = T;
-        if (IS(obj_ready) && ready_at < 0 && photo_at >= 0 && T - photo_at > (way == SLICE ? 3.4 : 3.2)) ready_at = T;
+        if (IS(obj_ready) && ready_at < 0 && photo_at >= 0 && T - photo_at > (way == SLICE || way > PIECES ? 3.4 : 3.2)) ready_at = T;
         if (mode == MAKE) {
             float to = IS(file_ready) ? 1 : fminf(.9f, file_part), most = dt / 5.5f;
             part += clampf(to - part, 0, most);
@@ -344,7 +345,7 @@ static void draw(void)
     case MAKE:
         show_make(T - mode_at, part);
         if (way == PIECES) snprintf(b, sizeof(b), "%d%% wrapped in triangles", (int)(part * 100));
-        else snprintf(b, sizeof(b), way == LIFT ? "Layer %d of %d" : "Slice %d of %d", (int)(part * thing.top / .2f), (int)(thing.top / .2f));
+        else snprintf(b, sizeof(b), way == SLICE ? "Slice %d of %d" : "Layer %d of %d", (int)(part * thing.top / .2f), (int)(thing.top / .2f));
         head("Making the print file", b);
         bar(way == PIECES ? RGB(0x8fd6f7) : SKIN[way].ground, NULL, "Stop");
         break;

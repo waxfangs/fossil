@@ -10,6 +10,8 @@ USE IT
                  LIFT    the object pushes up out of the picture
                  SLICE   the picture becomes lines, the lines become layers
                  PIECES  the picture breaks apart and rebuilds itself
+                 FOLD    a corner of the picture is mirrored round and round
+                 MELT    the picture hangs like silk, and one shape flows into the next
   A            take the picture. Then just watch. B stops it. A soft chime says when it's ready
   When the object is there:
     A  keep it        B  another one from the same photo        X  a new photo
@@ -29,7 +31,7 @@ TAKE THEM TO YOUR LAPTOP
 
 PRINTING
   The files are also in Apps/FOSSIL/STL. They are in mm, 6 to 14 cm tall, standing on their flat side.
-  The app checks every object before you see it: it stands by itself, it's one solid piece, nothing is too thin, and it
+  The app checks every object before you see it: it stands by itself, it's one solid piece, nothing hangs by a thin neck, and it
   needs no supports or only a few. The screen says how many. If it says some, turn on supports in Bambu Studio.
   Another object is made quietly if one isn't good enough.
   The colours you see change only with height. To print them, add colour changes at those heights in Bambu Studio. The

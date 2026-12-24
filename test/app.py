@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""The whole app with picture files for a camera and a list of buttons: all three ways, keeping, the table, the laptop's page, stopping halfway.
+"""The whole app with picture files for a camera and a list of buttons: all five ways, keeping, the table, the laptop's page, stopping halfway.
    test/app.py <folder with .ppm photos, 1024 x 768> <folder to work in>      Needs ./pretend (make pretend)."""
 import glob, io, os, re, shutil, struct, subprocess, sys, threading, time, urllib.request, zipfile
 src, out = os.path.abspath(sys.argv[1]), os.path.abspath(sys.argv[2])
@@ -45,7 +45,7 @@ def everything():
             except OSError: time.sleep(.5)
     # each way once, kept, straight back to the camera, then all fetched by a laptop
     r = Run('three'); r.see(P[0]); r.wait(1.5); start = time.time()
-    for i, w in enumerate(('lift', 'slice', 'pieces')):
+    for i, w in enumerate(('lift', 'slice', 'pieces', 'fold', 'melt')):
         r.see(P[i % len(P)]); r.wait(1); r.shot(w + '-1-camera'); r.press(A, 0)
         for k, d in enumerate((.35, .6, 1.2, 1.6, 1.2, .8, .6, .6)): r.wait(d * S); r.shot(f'{w}-2-form{k}')
         r.wait(1.5 * S)
@@ -57,15 +57,15 @@ def everything():
     r.press(X); r.shot('delete'); r.press(X); r.shot('deleted'); r.press(B)
     threading.Thread(target=laptop, args=(at, time.time()), daemon=True).start()
     log = r.go()
-    check('three objects were made', len(re.findall(r'^object \d+: ', log, re.M)) == 3)
-    check('their files are whole', stl(out + '/STL/object-001.stl') > 1000 and stl(out + '/STL/object-003.stl') > 1000)
+    check('five objects were made', len(re.findall(r'^object \d+: ', log, re.M)) == 5)
+    check('their files are whole', stl(out + '/STL/object-001.stl') > 1000 and stl(out + '/STL/object-005.stl') > 1000)
     check('no surface was open', 'open edges' not in log)
-    check('keeping goes straight back to the camera', len(re.findall(r'^object \d+: .*\n-> camera', log, re.M)) == 3)
-    check('all three got to the laptop in one zip', len(got) == 1 and got[0][2].testzip() is None and got[0][2].namelist() == [f'object-{i:03d}.stl' for i in (1, 2, 3)])
-    check('the page shows them, with their photos', len(got) == 1 and got[0][0].count(b'<article>') == 3 and got[0][1] == [b'BM', b'BM'])
-    check('they count as collected', open(out + '/collected.txt').read().split() == ['1', '2', '3'])
+    check('keeping goes straight back to the camera', len(re.findall(r'^object \d+: .*\n-> camera', log, re.M)) == 5)
+    check('all five got to the laptop in one zip', len(got) == 1 and got[0][2].testzip() is None and got[0][2].namelist() == [f'object-{i:03d}.stl' for i in (1, 2, 3, 4, 5)])
+    check('the page shows them, with their photos', len(got) == 1 and got[0][0].count(b'<article>') == 5 and got[0][1] == [b'BM', b'BM'])
+    check('they count as collected', open(out + '/collected.txt').read().split() == ['1', '2', '3', '4', '5'])
     check('one could be opened again', re.search(r'^object \d+ opened', log, re.M) is not None)
-    check('one was deleted', len(glob.glob(out + '/things/*')) == 2 and len(glob.glob(out + '/STL/object-*')) == 2)
+    check('one was deleted', len(glob.glob(out + '/things/*')) == 4 and len(glob.glob(out + '/STL/object-*')) == 4)
     check('it remembers the way', open(out + '/settings.txt').read().strip() == 'way = 0')
 
     # impatient hands: stopping everywhere, another one, throwing away
@@ -74,7 +74,7 @@ def everything():
     r.press(A, 0); r.wait(18 * S); r.shot('one'); r.press(B, 0); r.wait(18 * S); r.shot('another'); r.press(X); r.wait(1); r.shot('back')
     r.press(A, 3.5); r.press(MENU, .4); r.press(MENU, 5)
     log = r.go()
-    check('stopping left nothing behind', not os.path.exists(out + '/STL/new.part') and len(glob.glob(out + '/STL/*')) == 2)
+    check('stopping left nothing behind', not os.path.exists(out + '/STL/new.part') and len(glob.glob(out + '/STL/*')) == 4)
     check('it came back to the camera every time', log.count('-> camera') >= 7 and 'closed' in log)
     # eager hands: A again and again. Every object is kept once
     n0 = len(glob.glob(out + '/things/*'))

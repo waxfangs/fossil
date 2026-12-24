@@ -31,7 +31,9 @@ jobs:
       - name: Every object must be printable, whatever the photo
         run: |
           pip install -q --break-system-packages numpy scikit-image scikit-learn pillow
-          python3 test/photos.py /tmp/photos && make many && ./many - 12 /tmp/photos/*.ppm | tail -40
+          python3 test/photos.py /tmp/photos && make many joints && mkdir -p /tmp/grids
+          ./many - 6 /tmp/photos/*.ppm | grep -E "NONE|objects"
+          for w in 0 1 2 3 4; do rm -f /tmp/grids/*; WAY=$w ./many /tmp/grids 2 /tmp/photos/*.ppm | tail -1 && ./joints /tmp/grids/*.grid || exit 1; done
       - name: The Wi-Fi page
         run: sh test/sendtest.sh
       - name: The whole app, with a pretend camera and pretend buttons
