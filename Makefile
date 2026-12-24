@@ -9,7 +9,7 @@ FF     ?= third/ffmpeg-arm64
 FFLIBS  = $(FF)/lib/libavformat.a $(FF)/lib/libavcodec.a $(FF)/lib/libswscale.a $(FF)/lib/libavutil.a
 SDLCFG ?= sdl2-config
 ENGINE  = photo.c body.c solid.c mesh.c par.c
-OWN     = main.c show.c look.c store.c gfx.c input.c sound.c send.c qr.c log.c $(ENGINE)
+OWN     = main.c show.c look.c store.c gfx.c input.c sound.c send.c link.c code.c song.c qr.c log.c $(ENGINE)
 SRC     = $(OWN) cam.c video.c
 HDR     = $(wildcard *.h)
 
@@ -42,13 +42,15 @@ flight: test/flight.c show.c look.c gfx.c $(ENGINE) $(HDR)
 > $(CC) $(CFLAGS) -o $@ test/flight.c show.c look.c gfx.c $(ENGINE) -lm -lpthread
 joints: test/joints.c
 > $(CC) $(CFLAGS) -o $@ test/joints.c -lm
+base: test/base.c code.c song.c code.h song.h $(ENGINE) $(HDR)
+> $(CC) $(CFLAGS) $(TESTFLAGS) -o $@ test/base.c code.c song.c $(ENGINE) -lm -lpthread
 sheet: test/sheet.c look.c gfx.c $(ENGINE) $(HDR)
 > $(CC) $(CFLAGS) -o $@ test/sheet.c look.c gfx.c $(ENGINE) -lm -lpthread
-sendtest: test/sendtest.c send.c store.c log.c $(ENGINE) $(HDR)
-> $(CC) $(CFLAGS) $(TESTFLAGS) -o $@ test/sendtest.c send.c store.c log.c $(ENGINE) -lm -lpthread
+sendtest: test/sendtest.c send.c code.c store.c log.c $(ENGINE) $(HDR)
+> $(CC) $(CFLAGS) $(TESTFLAGS) -o $@ test/sendtest.c send.c code.c store.c log.c $(ENGINE) -lm -lpthread
 camtest: test/camtest.c test/fakecam.h test/fakecam_ctl.h cam.c video.c log.c $(HDR)
 > $(CC) -O2 -g -Wall -Wextra -std=gnu99 -DCAM_FAKE -I. -I$(FF)/include -o $@ test/camtest.c cam.c video.c log.c $(FFLIBS) -lpthread -lm
 
 clean:
-> rm -rf fossil dist pretend camtest many reel flight sheet joints sendtest
+> rm -rf fossil dist pretend camtest many reel flight sheet joints base sendtest
 .PHONY: trimui clean

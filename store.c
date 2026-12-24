@@ -12,6 +12,54 @@
 #include "log.h"
 
 double store_free_mb(void) { struct statvfs v; return statvfs(".", &v) == 0 ? (double)v.f_bavail * v.f_frsize / 1e6 : 1e9; }
+
+/* ---------- numbers and files ---------- */
+
+static int put_file(const char *path, const void *a, size_t n);
+static int highest(const char *dir, const char *name, int h) { DIR *d = opendir(dir); struct dirent *e; int k; while (d && (e = readdir(d))) if (sscanf(e->d_name, name, &k) == 1 && k > h) h = k; if (d) closedir(d); return h; }
+int store_next(void)
+{
+    static uint8_t got[MOST_ID]; int id = store_collected(got), k = 0; FILE *f = fopen("last-number.txt", "r");
+    if (f) { if (fscanf(f, "%d", &k) == 1 && k > id) id = k; fclose(f); }
+    id = highest("things", "%d", id); id = highest("STL", "object-%d", id); id = highest("STL", "FOSSIL-%d", id);
+    return id + 1;
+}
+static void name_of(int id, int file, int coded, char *b, int n)
+{
+    static const char *E[FILES] = { "-body.stl", "-code.stl", "-song.txt", "-photo.bmp" };
+    snprintf(b, (size_t)n, "FOSSIL-%03d%s", id, file == F_BODY && !coded ? ".stl" : E[file]);
+}
+void store_new(int id, int file, int coded, char *path, int n) { char b[40]; name_of(id, file, coded, b, sizeof(b)); snprintf(path, (size_t)n, NEW_DIR "/%s", b); }
+static void clear_dir(const char *dir)
+{
+    DIR *d; struct dirent *e; char p[300];
+    remove(dir);                                             /* (before 0.5.0 it was one file) */
+    d = opendir(dir); while (d && (e = readdir(d))) if (strcmp(e->d_name, ".") && strcmp(e->d_name, "..")) { snprintf(p, sizeof(p), "%s/%s", dir, e->d_name); remove(p); }
+    if (d) closedir(d);
+    rmdir(dir);
+}
+void store_new_clear(void) { clear_dir(NEW_DIR); }
+int store_file(int id, int file, char *path, int n)
+{
+    char b[40];
+    for (int coded = 1; coded >= 0; coded--) { name_of(id, file, coded, b, sizeof(b)); snprintf(path, (size_t)n, "STL/FOSSIL-%03d/%s", id, b); if (access(path, R_OK) == 0) return 1; }
+    if (file == F_BODY) snprintf(path, (size_t)n, "STL/object-%03d.stl", id); else if (file == F_SONG) snprintf(path, (size_t)n, "things/%03d/song.txt", id); else return 0;
+    return access(path, R_OK) == 0;
+}
+int store_coded(int id) { char p[100]; return store_file(id, F_CODE, p, sizeof(p)); }
+int store_put_song(int id, const char *song, int len) { char p[100]; snprintf(p, sizeof(p), "things/%03d/song.txt", id); return put_file(p, song, (size_t)len); }
+int store_photo_file(const char *path, const uint8_t *rgb)
+{
+    const uint32_t n = PHOTO_W * PHOTO_H * 3, v[13] = { n + 54, 0, 54, 40, PHOTO_W, PHOTO_H, 1 | 24 << 16, 0, n, 2835, 2835, 0, 0 }; uint8_t *b = malloc(n + 54); int ok = 0;
+    if (!b) return 0;
+    b[0] = 'B'; b[1] = 'M'; memcpy(b + 2, v, 52);
+    for (int y = 0; y < PHOTO_H; y++) for (int x = 0; x < PHOTO_W; x++) { const uint8_t *s = rgb + (y * PHOTO_W + x) * 3; uint8_t *d = b + 54 + ((PHOTO_H - 1 - y) * PHOTO_W + x) * 3; d[0] = s[2]; d[1] = s[1]; d[2] = s[0]; }
+    ok = put_file(path, b, n + 54); free(b);
+    return ok;
+}
+
+/* ---------- the list ---------- */
+
 static int newest(const void *a, const void *b) { return *(const int *)b - *(const int *)a; }
 int store_list(int *id, int max)
 {
@@ -21,6 +69,7 @@ int store_list(int *id, int max)
     qsort(id, n, sizeof(int), newest);
     return n;
 }
+int store_write(const char *path, const void *a, size_t n) { return put_file(path, a, n); }
 static int put_file(const char *path, const void *a, size_t n)
 {
     char t[100]; snprintf(t, sizeof(t), "%s.new", path); FILE *f = fopen(t, "wb");
@@ -58,15 +107,12 @@ int store_collect(const int *id, int n)
 }
 
 typedef struct { char mark[4]; int nz, way, bytes; Thing t; } Head;
-int store_keep(const Grid *g, const Thing *t, int way, const uint32_t *photo, const uint32_t *thumb, const uint32_t *big)
+int store_keep(int id, const Grid *g, const Thing *t, int way, const uint32_t *photo, const uint32_t *thumb, const uint32_t *big)
 {
-    static uint8_t got[MOST_ID]; int id = store_collected(got); DIR *d; struct dirent *e; char p[100], q[100];
+    char p[100], q[100];
     mkdir("things", 0755); mkdir("STL", 0755);
-    d = opendir("things"); while (d && (e = readdir(d))) if (atoi(e->d_name) > id) id = atoi(e->d_name);
-    if (d) closedir(d);
-    d = opendir("STL"); while (d && (e = readdir(d))) { int k = 0; if (sscanf(e->d_name, "object-%d", &k) == 1 && k > id) id = k; }
-    if (d) closedir(d);
-    id++;
+    if (id < store_next()) { nlog("number %d is taken", id); return 0; }
+    if (!put_file("last-number.txt", p, (size_t)snprintf(p, sizeof(p), "%d\n", id))) { nlog("last-number.txt couldn't be written"); return 0; }       /* first of all: from here on it's used up */
     snprintf(p, sizeof(p), "things/%03d", id);
     if (mkdir(p, 0755)) { nlog("can't make %s", p); return 0; }
     /* every row of dots as from-to pairs */
@@ -85,7 +131,7 @@ int store_keep(const Grid *g, const Thing *t, int way, const uint32_t *photo, co
             snprintf(p, sizeof(p), "things/%03d/photo.raw", id); ok = put_file(p, rgb, SW / 2 * SH / 2 * 3);
             snprintf(p, sizeof(p), "things/%03d/thumb.raw", id); ok = ok && put_file(p, thumb, THUMB_W * THUMB_H * 4);
             if (ok) store_put_big(id, big);                /* (nice to have: without it the page shows the small one) */
-            snprintf(p, sizeof(p), "STL/object-%03d.stl", id); ok = ok && rename(NEW_STL, p) == 0;
+            snprintf(p, sizeof(p), "STL/FOSSIL-%03d", id); ok = ok && rename(NEW_DIR, p) == 0;
             snprintf(q, sizeof(q), "things/%03d/thing", id); ok = ok && put_file(q, b, n);          /* last: only then it counts */
             free(rgb);
         }
@@ -93,8 +139,9 @@ int store_keep(const Grid *g, const Thing *t, int way, const uint32_t *photo, co
     }
     if (!ok) {
         nlog("object %d couldn't be saved", id);
-        snprintf(p, sizeof(p), "STL/object-%03d.stl", id); rename(p, NEW_STL);          /* so it can be tried again */
-        store_drop(id); return 0;
+        snprintf(p, sizeof(p), "STL/FOSSIL-%03d", id); rename(p, NEW_DIR);
+        store_drop(id);                                      /* nobody has seen this number yet, so trying again may use it */
+        put_file("last-number.txt", p, (size_t)snprintf(p, sizeof(p), "%d\n", id - 1)); return 0;
     }
     nlog("object %d: %s, %s, %.0f mm, %d supports", id, t->body, t->rules, t->top, t->v.spots);
     return id;
@@ -142,7 +189,8 @@ int store_put_big(int id, const uint32_t *big) { char p[100]; snprintf(p, sizeof
 int store_photo(int id, uint8_t *rgb) { char p[100]; snprintf(p, sizeof(p), "things/%03d/photo.raw", id); return get_file(p, rgb, PHOTO_W * PHOTO_H * 3); }
 void store_drop(int id)
 {
-    static const char *N[] = { "thing", "thing.new", "photo.raw", "photo.raw.new", "thumb.raw", "thumb.raw.new", "big.raw", "big.raw.new" }; char p[100];
-    for (int i = 0; i < 8; i++) { snprintf(p, sizeof(p), "things/%03d/%s", id, N[i]); remove(p); }
+    static const char *N[] = { "thing", "thing.new", "photo.raw", "photo.raw.new", "thumb.raw", "thumb.raw.new", "big.raw", "big.raw.new", "song.txt", "song.txt.new" }; char p[100];
+    for (int i = 0; i < 10; i++) { snprintf(p, sizeof(p), "things/%03d/%s", id, N[i]); remove(p); }
     snprintf(p, sizeof(p), "things/%03d", id); rmdir(p); snprintf(p, sizeof(p), "STL/object-%03d.stl", id); remove(p);
+    snprintf(p, sizeof(p), "STL/FOSSIL-%03d", id); clear_dir(p);
 }

@@ -29,6 +29,15 @@ class Run:
 def stl(path):
     d = open(path, 'rb').read(); n = struct.unpack('<I', d[80:84])[0]; return n if len(d) == 84 + 50 * n else 0
 
+def body(i):          # its file to print, whether there's a code in it or not
+    f = [p for p in (f'{out}/STL/FOSSIL-{i:03d}/FOSSIL-{i:03d}{e}' for e in ('-body.stl', '.stl')) if os.path.exists(p)]; return f[0] if len(f) == 1 else out + '/none'
+def whole(i):         # everything of it, in one folder, under one number
+    d = f'{out}/STL/FOSSIL-{i:03d}/FOSSIL-{i:03d}'; coded = body(i).endswith('-body.stl'); f = sorted(os.path.basename(p) for p in glob.glob(os.path.dirname(d) + '/*'))
+    want = sorted(f'FOSSIL-{i:03d}' + e for e in (['-body.stl', '-code.stl'] if coded else ['.stl']) + ['-photo.bmp', '-song.txt'])
+    if f != want: return False
+    song = open(d + '-song.txt').read()
+    return stl(body(i)) > 1000 and (not coded or stl(d + '-code.stl') > 1000) and open(d + '-photo.bmp', 'rb').read(2) == b'BM' and song.startswith(f'fossil-song 1\nnumber {i}\n') and song.endswith('\nend\n')
+
 def everything():
     # nothing plugged in, an empty table
     r = Run('empty'); r.wait(1); r.shot('camera'); r.press(A); r.shot('no-camera'); r.press(Y); r.shot('table'); r.press(B); r.go()
@@ -62,15 +71,15 @@ def everything():
     threading.Thread(target=laptop, args=(at, time.time()), daemon=True).start()
     log = r.go()
     check('five objects were made', len(re.findall(r'^object \d+: ', log, re.M)) == 5)
-    check('their files are whole', stl(out + '/STL/object-001.stl') > 1000 and stl(out + '/STL/object-005.stl') > 1000)
+    check('their files are whole', all(whole(i) for i in (1, 2, 3, 5))); check('a wide base has a code, and the screen knows when there is none', os.path.exists(out + '/STL/FOSSIL-001/FOSSIL-001-code.stl') and len(re.findall('(is in|fit in) the base', log)) == 5)
     check('no surface was open', 'open edges' not in log)
     check('keeping goes straight back to the camera', len(re.findall(r'^object \d+: .*\n-> camera', log, re.M)) == 5)
-    check('all five got to the laptop in one zip', len(got) == 1 and got[0][2].testzip() is None and got[0][2].namelist() == [f'object-{i:03d}.stl' for i in (1, 2, 3, 4, 5)])
+    check('all five got to the laptop in one zip', len(got) == 1 and got[0][2].testzip() is None and sorted({n.split('/')[0] for n in got[0][2].namelist()}) == [f'FOSSIL-{i:03d}' for i in (1, 2, 3, 4, 5)] and sum(n.endswith('-song.txt') for n in got[0][2].namelist()) == 5)
     check('the page shows them, with their photos', len(got) == 1 and got[0][0].count(b'<article>') == 5 and got[0][1] == [b'BM', b'BM'])
     check('they count as collected', open(out + '/collected.txt').read().split() == ['1', '2', '3', '4', '5'])
     check('one could be opened again', re.search(r'^object \d+ opened', log, re.M) is not None)
     check('one could be sent from where it stands', re.search(r'^-> object\n(?!-> table)(.*\n)*?-> send\n-> object\n-> table', log, re.M) is not None)
-    check('one was deleted', len(glob.glob(out + '/things/*')) == 4 and len(glob.glob(out + '/STL/object-*')) == 4)
+    check('one was deleted', len(glob.glob(out + '/things/*')) == 4 and len(glob.glob(out + '/STL/FOSSIL-*')) == 4)
     check('it remembers the way', open(out + '/settings.txt').read().strip() == 'way = 0')
 
     # impatient hands: stopping everywhere, another one, throwing away
@@ -87,6 +96,12 @@ def everything():
     for _ in range(int(17 * S / .25)): r.press(A, .25)
     r.go(); log = open(out + '/log-eager.txt').read(); m = re.search(r'-> object\n(.*?)(-> camera|closed)', log, re.S)
     check('eager hands keep it once', len(glob.glob(out + '/things/*')) - n0 == len(re.findall(r'^\S*\s*object \d+: ', log, re.M)) >= 1)
+
+    # a deleted number is never given again, whether the laptop had it or not
+    top = max(int(os.path.basename(d)) for d in glob.glob(out + '/things/*')); os.path.exists(out + '/collected.txt') and os.remove(out + '/collected.txt')
+    r = Run('numbers'); r.see(P[1]); r.wait(1.2); r.press(Y); r.press(X); r.press(X); r.wait(.5); r.press(B); r.wait(.5); r.go()
+    r = Run('again'); r.see(P[1]); r.wait(1.2); r.press(A, 0); r.wait(18 * S); r.press(A); r.wait(1.6); r.go()
+    check(f'number {top} was deleted, the next one is {top + 1}', not os.path.exists(f'{out}/things/{top:03d}') and not os.path.exists(f'{out}/STL/FOSSIL-{top:03d}') and whole(top + 1))
 
     # a table of 75: turning pages, holding on, looking at one and coming back to it
     one = sorted(glob.glob(out + '/things/*'))[0]
@@ -111,5 +126,5 @@ while r.t < min(end, W) and acts < 3500:
     else: r.press(random.choice((A, A, A, A, B, B, X, Y, LEFT, RIGHT, UP, DOWN, L1, R1, START)), random.choice((.03, .1, .3, 1, 2.5)))
 r.stick(0); r.go(); log = open(out + '/log-wild.txt').read()
 ids = {os.path.basename(d) for d in glob.glob(out + '/things/*') if len(os.path.basename(d)) == 3 and int(os.path.basename(d)) < 100 or int(os.path.basename(d)) > 172}
-check(f'wild hands: {acts} doings, {log.count("a shape")} shapes, nothing half made', all(stl(f'{out}/STL/object-{i}.stl') > 1000 and all(os.path.exists(f'{out}/things/{i}/{n}') for n in ('thing', 'photo.raw', 'thumb.raw', 'big.raw')) for i in ids) and not os.path.exists(out + '/STL/new.part') and "couldn't" not in log)
+check(f'wild hands: {acts} doings, {log.count("a shape")} shapes, nothing half made', all(whole(int(i)) and all(os.path.exists(f'{out}/things/{i}/{n}') for n in ('thing', 'photo.raw', 'thumb.raw', 'big.raw')) for i in ids) and not os.path.exists(out + '/STL/new.part') and "couldn't" not in log)
 sys.exit(bad > 0)

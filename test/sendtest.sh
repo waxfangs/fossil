@@ -30,9 +30,14 @@ check "then nothing is new"       "$(get $U/abcde/state)" "3 0"
 check "and there's no zip"        "$(code $U/abcde/new.zip)" 302
 echo y > "$D/STL/object-012.stl"; get -o "$D/new.zip" $U/abcde/new.zip; sleep .3
 check "later: only the later one" "$(names "$D/new.zip")" "object-012.stl"
+mkdir -p "$D/STL/FOSSIL-020"; for e in -body.stl -code.stl -song.txt -photo.bmp; do echo "$e" > "$D/STL/FOSSIL-020/FOSSIL-020$e"; done; mkdir -p "$D/things/003"; echo song > "$D/things/003/song.txt"
+get -o "$D/one.zip" $U/abcde/FOSSIL-020.zip; sleep .3
+F="FOSSIL-020/FOSSIL-020"; check "one with everything of it" "$(names "$D/one.zip")" "$F-body.stl $F-code.stl $F-song.txt $F-photo.bmp"
+get -o "$D/songs.zip" $U/abcde/songs.zip; check "all the songs, old and new" "$(names "$D/songs.zip")" "FOSSIL-003-song.txt FOSSIL-020-song.txt"
+check "a code for a sticker"      "$(get $U/abcde/code-003.svg | grep -c '>FOSSIL-003<')" 1
 get -o "$D/all.zip" $U/abcde/all.zip; sleep .3
-check "all of them again"         "$(names "$D/all.zip")" "object-001.stl object-003.stl object-012.stl"
-check "it's written down"         "$(tr '\n' ' ' < "$D/collected.txt")" "1 3 12 "
+check "all of them again"         "$(names "$D/all.zip")" "object-001.stl object-003.stl object-012.stl $F-body.stl $F-code.stl $F-song.txt $F-photo.bmp"
+check "it's written down"         "$(tr '\n' ' ' < "$D/collected.txt")" "1 3 12 20 "
 check "no other files"            "$(code $U/abcde/other.txt)" 404
 check "no way out of the folder"  "$(code $U/abcde/../secret.txt)" 404
 check "an object that isn't there" "$(code $U/abcde/object-009.stl)" 404

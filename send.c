@@ -23,6 +23,7 @@
 #include "send.h"
 #include "log.h"
 #include "store.h"
+#include "code.h"
 
 #define MAX_CONN 32                        /* a phone opens six at a time for the pictures */
 #define CHUNK (64 * 1024)
@@ -55,7 +56,17 @@ static void reply(int fd, int status, const char *body, size_t n)
 }
 static void say_no(int fd, int status, const char *s) { reply(fd, status, s, strlen(s)); }
 
-static void file_of(int id, char *o, int n) { snprintf(o, (size_t)n, "STL/object-%03d.stl", id); }
+/* an object's files, and their names in a zip. From 0.5.0 on up to four, in a folder with its number; before it was one STL */
+typedef struct { int id; char path[80], name[64]; long long size; } Item;
+static int items(int id, Item *o)
+{
+    int n = 0; struct stat sb;
+    for (int f = 0; f < FILES; f++) {
+        if (!store_file(id, f, o[n].path, sizeof(o[n].path)) || strncmp(o[n].path, "STL/", 4) || stat(o[n].path, &sb) || sb.st_size <= 0) { if (f == F_BODY) return 0; continue; }
+        snprintf(o[n].name, sizeof(o[n].name), "%.63s", o[n].path + 4); o[n].id = id; o[n].size = sb.st_size; n++;
+    }
+    return n;
+}
 
 /* ---------- what there is ---------- */
 
@@ -63,14 +74,15 @@ typedef struct { int id, fresh; long long size; } One;      /* fresh: not collec
 static int newest(const void *a, const void *b) { return ((const One *)b)->id - ((const One *)a)->id; }
 static int everything(One *o)                               /* MOST of them, newest first */
 {
-    int n = 0, id[MOST], at, k; char p[64]; struct stat sb; uint8_t got[MOST_ID];
+    int n = 0, id[MOST], at, k; uint8_t got[MOST_ID];
     store_collected(got);
     DIR *d = opendir("STL"); struct dirent *e;
     while (d && (e = readdir(d)) && n < MOST) {
-        at = 0;
-        if (sscanf(e->d_name, "object-%d.stl%n", &k, &at) != 1 || !at || e->d_name[at] || k <= 0) continue;
-        file_of(k, p, sizeof(p));
-        if (stat(p, &sb) == 0 && sb.st_size > 0) o[n++] = (One){ k, k >= MOST_ID || !got[k], sb.st_size };
+        Item f[FILES]; at = 0;
+        if ((sscanf(e->d_name, "object-%d.stl%n", &k, &at) != 1 || !at || e->d_name[at]) && (sscanf(e->d_name, "FOSSIL-%d%n", &k, &at) != 1 || !at || e->d_name[at])) continue;
+        if (k <= 0) continue;
+        int m = items(k, f); long long size = 0; for (int i = 0; i < m; i++) size += f[i].size;
+        if (m) o[n++] = (One){ k, k >= MOST_ID || !got[k], size };
     }
     if (d) closedir(d);
     int files = n, m = store_list(id, MOST);
@@ -106,10 +118,11 @@ static const char HEAD[] =
 ".front{display:flex;flex-wrap:wrap;background:#f3f3ef;border-radius:16px;overflow:hidden;margin-bottom:28px}.front>img{width:min(100%,330px);display:block}.front>div{background:#fff;flex:1 1 280px;padding:28px;display:flex;flex-direction:column;gap:10px;justify-content:center;align-items:flex-start}.front h2{font-size:34px}.front .go{margin-top:10px}"
 "</style></head><body><main>";
 
+static void link_of(int id, char *o, int n) { char p[80]; snprintf(o, (size_t)n, store_file(id, F_BODY, p, sizeof(p)) && !strncmp(p, "STL/FOSSIL", 10) ? "FOSSIL-%03d.zip" : "object-%03d.stl", id); }
 static void page(int fd)
 {
     One o[MOST]; int n = everything(o), fresh = 0, files = 0; double mb = 0;
-    size_t cap = sizeof(HEAD) + 3000 + (size_t)n * 800, k = 0;
+    size_t cap = sizeof(HEAD) + 3000 + (size_t)n * 1000, k = 0;
     char *b = malloc(cap), s[80];
     if (!b) return;
     for (int i = 0; i < n; i++) { files += o[i].size > 0; if (o[i].fresh) { fresh++; mb += o[i].size / 1e6; } }
@@ -119,20 +132,23 @@ static void page(int fd)
     else if (files) ADD("<p>You have them all. <a href=all.zip>Get all of them again</a></p>");
     ADD("</div></header>");
     int top = front; for (int i = 0; i < n; i++) if (o[i].id == top && o[i].size) {      /* the one that's on the Brick's screen */
-        Thing t; ADD("<section class=front><img src='object-%03d.bmp' alt='Object %d'><div><p>On your Brick now</p><h2>Object %d</h2>", top, top, top);
+        Thing t; ADD("<section class=front><img src='object-%03d.bmp' alt='Object %d'><div><p>On your Brick now</p><h2>FOSSIL-%03d</h2>", top, top, top);
         if (store_about(top, &t)) { supports_say(&t, s, sizeof(s)); ADD("<p>%.1f cm tall. %s.</p>", t.top / 10, s); }
-        ADD("<a class=go href='object-%03d.stl'>Get this one</a></div></section>", top);
+        char l[40]; link_of(top, l, sizeof(l)); ADD("<a class=go href='%s'>Get this one</a></div></section>", l);
     }
     ADD("<div class=all>");
     for (int i = 0; i < n; i++) {
         Thing t; int id = o[i].id, know = store_about(id, &t);
-        ADD("<article><div class=two><img loading=lazy src='object-%03d.bmp' alt='Object %d'><img loading=lazy src='photo-%03d.bmp' alt='The photo it came from'></div><div class=say><div><h2>Object %d%s</h2>", id, id, id, id, o[i].fresh ? "<mark>New</mark>" : "");
+        ADD("<article><div class=two><img loading=lazy src='object-%03d.bmp' alt='Object %d'><img loading=lazy src='photo-%03d.bmp' alt='The photo it came from'></div><div class=say><div><h2>FOSSIL-%03d%s</h2>", id, id, id, id, o[i].fresh ? "<mark>New</mark>" : "");
         if (know) { supports_say(&t, s, sizeof(s)); ADD("<p>%.1f cm tall. %s.</p>", t.top / 10, s); }
+        if (!store_coded(id)) ADD("<p>No code in its base. <a href='code-%03d.svg'>Get it for a sticker</a></p>", id);
         ADD("</div>");
-        if (o[i].size) ADD("<a href='object-%03d.stl'>Get only this one</a>", id); else ADD("<p>Its file isn't on the card any more</p>");
+        char l[40]; link_of(id, l, sizeof(l));
+        if (o[i].size) ADD("<a href='%s'>Get only this one</a>", l); else ADD("<p>Its file isn't on the card any more</p>");
         ADD("</div></article>");
     }
-    ADD("</div>%s", n ? "<p style='margin-top:28px'>Print them in mm, just as they are.</p>" : "<p>Objects you keep on the Brick are shown here.</p>");
+    ADD("</div>%s", n ? "<p style='margin-top:28px'>Print them in mm, just as they are. Two files? Open both at once in Bambu Studio, as one object with two parts, and give the code a dark colour.</p>"
+        "<p style='margin-top:10px'>The norns gets its songs by itself. <a href=songs.zip>Or take all the songs</a> and put them into its folder dust/data/fossil-voices/songs</p>" : "<p>Objects you keep on the Brick are shown here.</p>");
     /* it notices by itself when something was collected or kept, also after the Brick's screen was closed and opened again */
     ADD("<script>setInterval(function(){if(!document.hidden)fetch('state',{cache:'no-store'}).then(function(r){return r.ok?r.text():''}).then(function(t){if(t&&t!='%s')location.reload()}).catch(function(){})},3000)</script></main></body></html>", (snprintf(s, sizeof(s), front ? "%d %d %d" : "%d %d", n, fresh, front), s));
     reply(fd, 200, b, k < cap ? k : cap - 1);
@@ -212,7 +228,7 @@ static int pour(int fd, int f, long long size, long long all, long long *sent)
 static void give(int fd, int id)
 {
     char p[64], h[400]; struct stat sb; long long sent = 0;
-    file_of(id, p, sizeof(p));
+    snprintf(p, sizeof(p), "STL/object-%03d.stl", id);
     int f = open(p, O_RDONLY | O_CLOEXEC);
     if (f < 0 || fstat(f, &sb)) { if (f >= 0) close(f); say_no(fd, 404, "That object isn't there."); return; }
     int k = snprintf(h, sizeof(h), "HTTP/1.1 200 OK\r\nContent-Type: model/stl\r\nContent-Length: %lld\r\nContent-Disposition: attachment; filename=\"object-%03d.stl\"\r\n"
@@ -237,27 +253,35 @@ static int crc_file(int f, long long size, uint32_t *out)
 static uint8_t *le(uint8_t *p, int n, uint64_t v) { while (n--) { *p++ = (uint8_t)v; v >>= 8; } return p; }
 enum { LOCAL = 30, ENTRY = 46, Z64 = 12, END64 = 56 + 20, END = 22 };
 #define FULL 0xffffffffLL                                   /* from here on numbers go into the zip's longer fields */
-static void zip(int fd, int only_new)
+enum { NEW = -1, ALL = -2, SONGS = -3 };                    /* or the number of one */
+static void zip(int fd, int which)
 {
-    One o[MOST]; int n = everything(o), m = 0, id[MOST]; long long at = 0, dir = 0, all, sent = 0; char h[400], name[40];
+    One o[MOST]; int n = everything(o), m = 0, id[MOST], nid = 0; long long at = 0, dir = 0, all, sent = 0; char h[400], name[64];
+    Item *it = malloc((size_t)(n + 1) * FILES * sizeof(Item)); if (!it) { say_no(fd, 404, "Not enough memory."); return; }
     pthread_once(&crc_once, crc_make);
-    for (int i = n - 1; i >= 0; i--) if (o[i].size && (o[i].fresh || !only_new)) id[m++] = i;      /* oldest first */
-    if (!m) { put(fd, h, (size_t)snprintf(h, sizeof(h), "HTTP/1.1 302 Found\r\nLocation: /%s/\r\nContent-Length: 0\r\nConnection: close\r\n\r\n", code)); return; }
+    for (int i = n - 1; i >= 0; i--) {                       /* oldest first */
+        if (which == SONGS) {
+            Item *x = it + m; struct stat sb;
+            if (store_file(o[i].id, F_SONG, x->path, sizeof(x->path)) && stat(x->path, &sb) == 0 && sb.st_size > 0) { x->id = o[i].id; x->size = sb.st_size; snprintf(x->name, sizeof(x->name), "FOSSIL-%03d-song.txt", x->id); m++; }
+        } else if (o[i].size && (which == ALL || (which == NEW && o[i].fresh) || which == o[i].id)) { int k = items(o[i].id, it + m); if (k) id[nid++] = o[i].id; m += k; }
+    }
+    if (m > 65000) m = 65000;
+    if (!m && which > 0) { free(it); say_no(fd, 404, "That object isn't there."); return; }
+    if (!m) { free(it); put(fd, h, (size_t)snprintf(h, sizeof(h), "HTTP/1.1 302 Found\r\nLocation: /%s/\r\nContent-Length: 0\r\nConnection: close\r\n\r\n", code)); return; }
     for (int i = 0; i < m; i++) {
-        int l = snprintf(name, sizeof(name), "object-%03d.stl", o[id[i]].id);
-        dir += ENTRY + l + (at >= FULL ? Z64 : 0); at += LOCAL + l + o[id[i]].size;
+        int l = (int)strlen(it[i].name);
+        dir += ENTRY + l + (at >= FULL ? Z64 : 0); at += LOCAL + l + it[i].size;
     }
     all = at + dir + (at >= FULL ? END64 : 0) + END;
-    if (m == 1) snprintf(name, sizeof(name), "fossil-%03d", o[id[0]].id); else snprintf(name, sizeof(name), "fossil-%03d-to-%03d", o[id[0]].id, o[id[m - 1]].id);
+    if (which == SONGS) snprintf(name, sizeof(name), "fossil-songs"); else if (nid == 1) snprintf(name, sizeof(name), "FOSSIL-%03d", id[0]); else snprintf(name, sizeof(name), "fossil-%03d-to-%03d", id[0], id[nid - 1]);
     int k = snprintf(h, sizeof(h), "HTTP/1.1 200 OK\r\nContent-Type: application/zip\r\nContent-Length: %lld\r\nContent-Disposition: attachment; filename=\"%s.zip\"\r\n"
                      "Cache-Control: no-store\r\nConnection: close\r\n\r\n", all, name);
     uint8_t *list = malloc((size_t)dir + END64 + END), *e = list, b[100];
     int ok = list && put(fd, h, (size_t)k);
     busy(0); at = 0;
     for (int i = 0; ok && i < m; i++) {
-        One *x = &o[id[i]]; char p[64]; uint32_t crc = 0; struct stat sb; struct tm tm;
-        int l = snprintf(name, sizeof(name), "object-%03d.stl", x->id), far = at >= FULL;
-        file_of(x->id, p, sizeof(p));
+        Item *x = it + i; const char *p = x->path; uint32_t crc = 0; struct stat sb; struct tm tm;
+        int l = snprintf(name, sizeof(name), "%s", x->name), far = at >= FULL;
         int f = open(p, O_RDONLY | O_CLOEXEC);
         if (f < 0 || fstat(f, &sb) || !crc_file(f, x->size, &crc)) { if (f >= 0) close(f); nlog("%s can't be read", p); ok = 0; break; }
         uint32_t when = 1 << 21 | 1 << 16;                  /* 1980, if the Brick doesn't know the day */
@@ -280,9 +304,23 @@ static void zip(int fd, int only_new)
         e = le(le(le(le(e, 4, 0x06054b50), 4, 0), 2, (uint64_t)m), 2, (uint64_t)m); e = le(le(le(e, 4, (uint64_t)dir), 4, (uint64_t)(far ? FULL : at)), 2, 0);
         ok = put(fd, list, (size_t)(e - list)) && landed(fd);
     }
-    free(list);
-    for (int i = 0; i < m; i++) id[i] = o[id[i]].id;
-    done(id, m, ok);
+    free(list); free(it);
+    if (which == SONGS) { pthread_mutex_lock(&mu); st.busy = 0; pthread_mutex_unlock(&mu); nlog("the songs %s", ok ? "sent" : "didn't get there whole"); }
+    else done(id, nid, ok);
+}
+/* the code of an object that has none in its base, for a sticker: 2 mm squares, black on white, with the space around it that it needs */
+static void sticker(int fd, int id)
+{
+    uint8_t m[CODE_N][CODE_N]; char t[20], h[300], *b = malloc(24000); int k = 0;
+    snprintf(t, sizeof(t), "FOSSIL-%03d", id);
+    if (b && code_make(t, m)) {
+        k = sprintf(b, "<svg xmlns='http://www.w3.org/2000/svg' width='58mm' height='66mm' viewBox='0 0 29 33'><path fill='#fff' d='M0 0h29v33H0z'/><path d='");
+        for (int r = 0; r < CODE_N; r++) for (int c = 0; c < CODE_N; c++) if (m[r][c]) { int e = c; while (e < CODE_N && m[r][e]) e++; k += sprintf(b + k, "M%d %dh%dv1h-%dz", c + 4, r + 4, e - c, e - c); c = e; }
+        k += sprintf(b + k, "'/><text x='14.5' y='29.6' font-family='sans-serif' font-size='3' text-anchor='middle'>%s</text></svg>", t);
+        int l = snprintf(h, sizeof(h), "HTTP/1.1 200 OK\r\nContent-Type: image/svg+xml\r\nContent-Length: %d\r\nContent-Disposition: attachment; filename=\"%s-sticker.svg\"\r\nCache-Control: no-store\r\nConnection: close\r\n\r\n", k, t);
+        if (put(fd, h, (size_t)l)) put(fd, b, (size_t)k);
+    } else say_no(fd, 404, "Nothing here.");
+    free(b);
 }
 
 static void *serve(void *arg)
@@ -310,8 +348,11 @@ static void *serve(void *arg)
             put(fd, r, (size_t)k);
         } else if (!what[7]) { pthread_mutex_lock(&mu); st.seen = 1; pthread_mutex_unlock(&mu); page(fd); }
         else if (!strcmp(what + 7, "state")) state(fd);
-        else if (!strcmp(what + 7, "new.zip")) zip(fd, 1);
-        else if (!strcmp(what + 7, "all.zip")) zip(fd, 0);
+        else if (!strcmp(what + 7, "new.zip")) zip(fd, NEW);
+        else if (!strcmp(what + 7, "songs.zip")) zip(fd, SONGS);
+        else if (sscanf(what + 7, "FOSSIL-%d.zip%n", &id, &at) == 1 && at && !what[7 + at] && id > 0) zip(fd, id);
+        else if (sscanf(what + 7, "code-%d.svg%n", &id, &at) == 1 && at && !what[7 + at] && id > 0 && id < 1000000) sticker(fd, id);
+        else if (!strcmp(what + 7, "all.zip")) zip(fd, ALL);
         else if (sscanf(what + 7, "object-%d.stl%n", &id, &at) == 1 && at && !what[7 + at] && id > 0) give(fd, id);
         else if (sscanf(what + 7, "object-%d.bmp%n", &id, &at) == 1 && at && !what[7 + at] && id > 0) picture(fd, id);
         else if (sscanf(what + 7, "photo-%d.bmp%n", &id, &at) == 1 && at && !what[7 + at] && id > 0) photo(fd, id);

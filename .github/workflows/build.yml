@@ -34,7 +34,7 @@ jobs:
           readelf -h dist/Apps/FOSSIL/fossil | grep Machine
           ls -la dist/Apps/FOSSIL/fossil
       - name: Pack it
-        run: mkdir -p pack && cp -r dist/Apps pack/ && cp README.txt pack/ && cd pack && zip -qr ../FOSSIL.zip Apps README.txt && ls -la ../FOSSIL.zip
+        run: mkdir -p pack && cp -r dist/Apps pack/ && cp -r README.txt norns pack/ && cd pack && zip -qr ../FOSSIL.zip Apps norns README.txt && ls -la ../FOSSIL.zip
       - uses: actions/upload-artifact@v4
         with:
           name: fossil
@@ -73,6 +73,11 @@ jobs:
           python3 test/photos.py /tmp/photos && make many joints && mkdir -p /tmp/grids
           ./many - 6 /tmp/photos/*.ppm | grep -E "NONE|objects"
           for w in 0 1 2 3 4; do rm -f /tmp/grids/*; WAY=$w ./many /tmp/grids 2 /tmp/photos/*.ppm | tail -1 && ./joints /tmp/grids/*.grid || exit 1; done
+      - name: The code in the base, and the song
+        run: |
+          pip install -q --break-system-packages opencv-python-headless
+          make base && rm -f /tmp/grids/* && ./many /tmp/grids 1 /tmp/photos/*.ppm | tail -1 && mkdir -p /tmp/base && ./base /tmp/base /tmp/grids/*.grid
+          cc -shared -fPIC -O2 -std=gnu99 code.c -o /tmp/libcode.so -lm && python3 test/base.py /tmp/base /tmp/libcode.so
       - name: The Wi-Fi page
         run: sh test/sendtest.sh
       - name: The whole app, with a pretend camera and pretend buttons

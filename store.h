@@ -1,4 +1,6 @@
-/* FOSSIL - the objects that were kept. STL/object-001.stl is the file to print; things/001 holds what the app needs to show it again.
+/* FOSSIL - the objects that were kept. STL/FOSSIL-001 has everything of number 1 that's for people: what to print, the photo, the song for the norns.
+ * things/001 holds what the app needs to show it again. Objects from before 0.5.0 have one file to print, STL/object-001.stl.
+ * last-number.txt: the highest number ever given, so none is given twice, whatever is deleted.
  * collected.txt: the numbers whose file has reached a computer */
 #ifndef STORE_H
 #define STORE_H
@@ -12,9 +14,18 @@
 #define MOST 2000                                /* objects the table and the page can hold */
 #define MOST_ID 20000                            /* numbers collected.txt goes up to */
 #define TABLE_BG 0xfff3f3efu
-#define NEW_STL "STL/new.part"
+#define NEW_DIR "STL/new.part"                   /* the one that isn't kept yet: its files, already with their number */
+enum { F_BODY, F_CODE, F_SONG, F_PHOTO, FILES };
+int  store_next(void);                          /* the number the next one gets */
+void store_new(int id, int file, int coded, char *path, int n);   /* where the worker puts it. coded: there's a code in the base, so the body has a second file */
+void store_new_clear(void);
+int  store_file(int id, int file, char *path, int n);             /* of a kept one. 0: it has none */
+int  store_coded(int id);                       /* its number is in its base */
+int  store_write(const char *path, const void *a, size_t n);      /* all of it or nothing */
+int  store_photo_file(const char *path, const uint8_t *rgb);      /* PHOTO_W x PHOTO_H, as a .bmp */
+int  store_put_song(int id, const char *song, int len);           /* for the ones from before 0.5.0 */
 int  store_list(int *id, int max);              /* newest first; how many */
-int  store_keep(const Grid *g, const Thing *t, int way, const uint32_t *photo, const uint32_t *thumb, const uint32_t *big);   /* gives it a number (0: the card is full), and NEW_STL its name */
+int  store_keep(int id, const Grid *g, const Thing *t, int way, const uint32_t *photo, const uint32_t *thumb, const uint32_t *big);   /* id: from store_next, what NEW_DIR was made for; that becomes its folder. 0: the card is full */
 int  store_load(int id, Grid *g, Thing *t, int *way, uint32_t *photo);
 int  store_thumb(int id, uint32_t *out);
 int  store_big(int id, uint32_t *out);

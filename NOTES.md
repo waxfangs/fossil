@@ -20,10 +20,22 @@ A TrimUI Brick Pro app: a photo becomes a printable abstract object. What it doe
 | show.c | the five ways, moment by moment. FOLD and MELT borrow SLICE's buffers, so they need no memory of their own |
 | store.c | kept objects: STL/ to print, things/ to show them again, collected.txt: which ones a computer already has |
 | send.c | the laptop's page: catalogue, one file, new.zip, all.zip. Only while the Send screen is open |
+| code.c | the number as a square code, sunk into the underside. Works on the finished mesh: cuts a 38 mm square out of the flat bottom and puts one with a pocket in; a second mesh fills the pocket |
+| song.c | the finished shape, slice by slice, as a small text file for the norns. The format is described at its top |
+| link.c | brings the songs to the norns (OSC, port 10111), on its own thread, only while there's one that hasn't arrived |
+| norns/fossil-voices | the norns script: `lib/shape.lua` (shape or word to notes, no sound in it), `lib/Engine_FossilVoices.sc` (the sound), `songs` (two examples, FOSSIL-A and FOSSIL-B) |
 | main.c | screens, buttons, the worker thread |
 | cam, video, input, gfx, sound, qr, log, mesh | from SCANNER (and Raster, DROP before it) |
 
 ## Good to know
+- last-number.txt holds the highest number ever given. It's written before anything else of a new object, so a number is never given twice.
+- The worker makes all the files in STL/new.part, already with their number; keeping it is one rename of that folder. So keeping takes no longer than before.
+- The code: 21 x 21 squares of 1.7 mm, 0.6 mm deep, with at least 3.4 mm of plain base around it, and 2.5 mm of solid above. No place like that: no code, and the screen and the page say "sticker". Of 72 of every way it fits: LIFT 72, SLICE 72, PIECES 0, FOLD 68, MELT 22.
+- Smoothing doesn't move the middle of the underside, so its corners are still exactly on the dots. `code_sink` checks that; if anything is off it leaves the body alone.
+- Numbers from 1000 on have 11 letters: they get level Q instead of H. The code can't get longer than 16.
+- songs-sent.txt: what the norns has. Delete it to send everything again (a new SD card in the norns).
+- The norns sends every number as a float: the check number goes back as a word.
+- A file named Engine_... that SuperCollider can't read stops every norns script, not only this one. So change the engine carefully; the way back is deleting the folder.
 - The ways must look different from across a table: LIFT a little world, wide and low; SLICE thin sheets with air, one colour; PIECES big sharp chunks caught mid-fall; FOLD mirrored; MELT cloth that pools on the ground, no foot. The owner chose this from a mockup (24 Dec 2026).
 - Prints may become gifts or be sold: supports are fine if they are few, big and easy to reach, never in a gap or under a tiny tip.
 - The way numbers (shape.h) are written into every kept object: only add at the end.
@@ -40,6 +52,8 @@ A TrimUI Brick Pro app: a photo becomes a printable abstract object. What it doe
 - A still object is drawn 8 times, a fraction of a dot apart, and averaged: smooth edges for free. After that nothing is drawn at all.
 
 ## Testing without the hardware
+- `make base`, `./base folder .../*.grid`, `python3 test/base.py folder libcode.so`: the code and the song. The second one shares nothing with the app: closed solids, the code seen from below square by square against OpenCV's (reading it is no proof, OpenCV reads mirrored ones too), towers against the triangles, all numbers to 1999.
+- `NORNS=<monome/norns> python3 test/norns/play.py folder < lines.lua`: the real norns script in plain Lua, with a pretend scanner (`scan("FOSSIL-A", "none")`), pictures of the screen, and with NET=30 real network messages from `pretend` (FOSSIL_LOOPBACK=1). `test/norns/hear.py` makes a rough .wav of it, not with SuperCollider.
 - On GitHub the download is built first (about 6 minutes) and the tests run beside it: a test build is there before they are done, so look whether they passed. On main the release waits for both.
 - `make many && ./many - 8 photos/*.ppm`: are they all printable? 1200 of 1200 were (30 photos, also black, white, noise; `test/photos.py folder many`). WAY=3: only that way.
 - `make joints`, `./many folder ...`, `./joints folder/*.grid`: weak necks, what could snap off, wide ceilings, holes, supports as a slicer sees them (and whether they are in a gap), swaying while printing. Shares nothing with the app's own judge. 24 Dec 2026, last version, 90 of every way: none weak, swaying, or with an awkward support. Without supports: LIFT 90, SLICE 89, PIECES 54, FOLD 90, MELT 87; the others need one or two. A ceiling up to 3.5 x 3.5 mm in a crack is not counted: it bridges.
@@ -52,6 +66,7 @@ A TrimUI Brick Pro app: a photo becomes a printable abstract object. What it doe
 - `-ffast-math` may round the same sum differently in a test and right after it. So limit the whole number used as an index, not the float.
 
 ## Where it stands
+0.5.0: numbers, codes in the base, songs, fossil-voices for the norns. Built on five-ways 0.4.1. All of it only tried on a computer: no print, slicer, scanner, Brick or norns yet, and the engine has never been through SuperCollider.
 0.4.1: an object can be looked at from all sides, flown around and through (`eye_` in show.c: never closer than 1.9 mm to anything solid, pushed towards what's open), and sent from there (`send_front`). `make flight`: pictures and times of a flight.
 0.4.0: five ways, far apart from each other; stronger checks; FOLD and MELT form in their own way. Tried with objects kept by 0.3.0. Not yet sliced or printed.
 0.3.0: keeping goes straight back to the camera; the table has Send, one code and address for everything; the page is a catalogue with "Get the new ones". Tried with objects kept by 0.2.0. Not yet on a real Brick Pro.
