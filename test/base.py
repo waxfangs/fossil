@@ -74,4 +74,4 @@ if len(sys.argv) > 2:
     for i in range(1, 2000):
         t = f'FOSSIL-{i:03d}'; lib.code_make(t.encode(), b); m = np.array(b).reshape(N, N) > 0; wrong += not same(m, t)
     print('numbers 1 to 1999:', wrong, 'wrong'); bad += wrong
-sys.exit(bad > 0)
+sys.exit(int(bad > 0))          # (a numpy true or false here would count as a failure)

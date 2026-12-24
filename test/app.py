@@ -135,4 +135,4 @@ while r.t < min(end, W) and acts < 3500:
 r.stick(0); r.go(); log = open(out + '/log-wild.txt').read()
 ids = {os.path.basename(d) for d in glob.glob(out + '/things/*') if len(os.path.basename(d)) == 3 and int(os.path.basename(d)) < 100 or int(os.path.basename(d)) > 172}
 check(f'wild hands: {acts} doings, {log.count("a shape")} shapes, nothing half made', all(whole(int(i), True) and all(os.path.exists(f'{out}/things/{i}/{n}') for n in ('thing', 'photo.raw', 'thumb.raw', 'big.raw')) for i in ids) and not os.path.exists(out + '/STL/new.part') and "couldn't" not in log)
-sys.exit(bad > 0)
+sys.exit(int(bad > 0))
