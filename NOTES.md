@@ -40,6 +40,7 @@ A TrimUI Brick Pro app: a photo becomes a printable abstract object. What it doe
 - A still object is drawn 8 times, a fraction of a dot apart, and averaged: smooth edges for free. After that nothing is drawn at all.
 
 ## Testing without the hardware
+- On GitHub the download is built first (about 6 minutes) and the tests run beside it: a test build is there before they are done, so look whether they passed. On main the release waits for both.
 - `make many && ./many - 8 photos/*.ppm`: are they all printable? 1200 of 1200 were (30 photos, also black, white, noise; `test/photos.py folder many`). WAY=3: only that way.
 - `make joints`, `./many folder ...`, `./joints folder/*.grid`: weak necks, what could snap off, wide ceilings, holes, supports as a slicer sees them (and whether they are in a gap), swaying while printing. Shares nothing with the app's own judge. 24 Dec 2026, last version, 90 of every way: none weak, swaying, or with an awkward support. Without supports: LIFT 90, SLICE 89, PIECES 54, FOLD 90, MELT 87; the others need one or two. A ceiling up to 3.5 x 3.5 mm in a crack is not counted: it bridges.
 - `make sheet && ./sheet out.ppm 7 1 photos/*.ppm`: a page full of objects, to see whether they vary.
