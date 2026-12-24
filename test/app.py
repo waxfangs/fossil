@@ -17,6 +17,7 @@ class Run:
     def wait(self, s): self.t += s
     def press(self, b, after=.6): self.act.append((self.t, f'press {b}')); self.t += after
     def stick(self, x, y=0): self.act.append((self.t, f'stick {x} {y}'))
+    def stick2(self, x, y=0): self.act.append((self.t, f'stick2 {x} {y}'))
     def shot(self, name): self.act.append((self.t, f'shot shots/{self.name}-{name}')); self.t += .15
     def go(self, expect=0):
         self.act.append((self.t, 'quit')); self.act.sort(key=lambda a: a[0])
@@ -52,7 +53,10 @@ def everything():
         for k in range(4): r.wait(1.3 * S); r.shot(f'{w}-3-make{k}')
         r.wait(9 * S); r.shot(w + '-4-object'); r.stick(.8); r.wait(.8); r.stick(0); r.wait(1); r.shot(w + '-5-turned')
         r.press(A); r.wait(1.6); r.shot(w + '-6-camera-again'); r.press(RIGHT)
-    r.press(Y); r.shot('table'); r.press(RIGHT); r.shot('table-2'); r.press(A); r.wait(3 * S); r.shot('opened'); r.press(B); r.wait(.5)
+    r.press(Y); r.shot('table'); r.press(RIGHT); r.shot('table-2'); r.press(A); r.wait(3 * S); r.shot('opened')
+    r.stick(.7, -.8); r.stick2(0, -.6); r.wait(1); r.stick(0); r.stick2(0); r.wait(.6); r.shot('round')          # round it, closer; fly into it; send it from there
+    r.press(A, 1.2); r.stick(0, -1); r.wait(1.6); r.stick2(.5); r.wait(.5); r.stick(0); r.stick2(0); r.wait(.5); r.shot('flying'); r.press(B, 1.4); r.shot('landed')
+    r.press(Y, 1.6); r.shot('send-this'); r.press(B, 1.2); r.shot('back-at-it'); r.press(B); r.wait(.5)
     r.press(Y); at = r.t; r.wait(1); r.shot('send'); r.wait(8); r.shot('sent'); r.press(B, 1)
     r.press(X); r.shot('delete'); r.press(X); r.shot('deleted'); r.press(B)
     threading.Thread(target=laptop, args=(at, time.time()), daemon=True).start()
@@ -65,6 +69,7 @@ def everything():
     check('the page shows them, with their photos', len(got) == 1 and got[0][0].count(b'<article>') == 5 and got[0][1] == [b'BM', b'BM'])
     check('they count as collected', open(out + '/collected.txt').read().split() == ['1', '2', '3', '4', '5'])
     check('one could be opened again', re.search(r'^object \d+ opened', log, re.M) is not None)
+    check('one could be sent from where it stands', re.search(r'^-> object\n(?!-> table)(.*\n)*?-> send\n-> object\n-> table', log, re.M) is not None)
     check('one was deleted', len(glob.glob(out + '/things/*')) == 4 and len(glob.glob(out + '/STL/object-*')) == 4)
     check('it remembers the way', open(out + '/settings.txt').read().strip() == 'way = 0')
 
@@ -102,7 +107,7 @@ end, r.t = r.t, 1.2; acts = 0
 while r.t < min(end, W) and acts < 3500:
     q = random.random(); acts += 1
     if q < .015: r.wait(random.uniform(6, 16) * S)          # sometimes someone just watches
-    elif q < .08: r.stick(random.uniform(-1, 1), random.uniform(-1, 1)); r.wait(random.uniform(.1, 1)); r.stick(0)
+    elif q < .14: r.stick(random.uniform(-1, 1), random.uniform(-1, 1)); r.stick2(random.uniform(-1, 1), random.uniform(-1, 1)); r.wait(random.uniform(.1, 1.5)); r.stick(0); r.stick2(0)
     else: r.press(random.choice((A, A, A, A, B, B, X, Y, LEFT, RIGHT, UP, DOWN, L1, R1, START)), random.choice((.03, .1, .3, 1, 2.5)))
 r.stick(0); r.go(); log = open(out + '/log-wild.txt').read()
 ids = {os.path.basename(d) for d in glob.glob(out + '/things/*') if len(os.path.basename(d)) == 3 and int(os.path.basename(d)) < 100 or int(os.path.basename(d)) > 172}

@@ -3,7 +3,8 @@
 #include <string.h>
 #include "look.h"
 
-#define FAR 900.f                                       /* the eye's distance, mm */
+#define FAR (v->far > 0 ? v->far : EYE_FAR)              /* the eye's distance, mm */
+#define NEAR 1.f                                        /* nothing closer than this is drawn */
 static const float SU = -.545f, SD = -.457f, SZ = .703f;   /* the sun: from the upper left, a little behind us (right, away, up) */
 
 /* ---------- light and shade, worked out once ---------- */
@@ -187,7 +188,7 @@ void ink_make(Ink *k, const uint32_t *col, const float *cut, int cuts, float glo
 
 void view_at(const View *v, float x, float y, float z, float *sx, float *sy)
 {
-    float c = cosf(v->yaw), s = sinf(v->yaw), cp = cosf(v->el), sp = sinf(v->el), u = c * x - s * y, d = s * x + c * y, w = z - v->mid, k = v->zoom * FAR / (FAR + d * cp - w * sp);
+    float c = cosf(v->yaw), s = sinf(v->yaw), cp = cosf(v->el), sp = sinf(v->el); x -= v->ox; y -= v->oy; float u = c * x - s * y, d = s * x + c * y, w = z - v->mid, k = v->zoom * FAR / (FAR + d * cp - w * sp);
     *sx = v->cx + v->jx + u * k; *sy = v->cy + v->jy - (w * cp + d * sp) * k;
 }
 float sun_dir(const View *v, float *x, float *y)
@@ -207,7 +208,7 @@ static void corners(int b, void *arg)
 {
     Job *J = arg; const Model *o = J->o; const Mesh *m = &o->m; const View *v = J->v;
     int from = (int)((int64_t)m->nv * b / 16), to = (int)((int64_t)m->nv * (b + 1) / 16);
-    float c = cosf(v->yaw), s = sinf(v->yaw), cp = cosf(v->el), sp = sinf(v->el), hx = J->sx * .711f, hy = J->sy * .711f, cx = v->cx + v->jx, cy = v->cy + v->jy, zf = v->zoom * FAR;
+    float c = cosf(v->yaw), s = sinf(v->yaw), cp = cosf(v->el), sp = sinf(v->el), hx = J->sx * .711f, hy = J->sy * .711f, cx = v->cx + v->jx, cy = v->cy + v->jy, fa = FAR, zf = v->zoom * fa;
     for (int i = from; i < to; i++) {
         const float *p = m->v + i * 3; const int8_t *n = o->n + i * 3; Pt *q = J->p + i; float at[3], nx = n[0], ny = n[1], h = p[2] * 4;
         if (bend) {
@@ -217,7 +218,7 @@ static void corners(int b, void *arg)
             at[0] = (C * p[0] - S * p[1]) * g + B_(aside); at[1] = (S * p[0] + C * p[1]) * g; at[2] = B_(up); nx = C * n[0] - S * n[1]; ny = S * n[0] + C * n[1]; p = at;
 #undef B_
         }
-        float w = p[2] - v->mid + (J->lift ? J->lift[o->slab[i]] : 0), u = c * p[0] - s * p[1], d = s * p[0] + c * p[1], e = FAR + d * cp - w * sp, k = zf / e;
+        float w = p[2] - v->mid + (J->lift ? J->lift[o->slab[i]] : 0), X = p[0] - v->ox, Y = p[1] - v->oy, u = c * X - s * Y, d = s * X + c * Y, e = fa + d * cp - w * sp, k = zf / (e > NEAR ? e : NEAR);
         q->x = cx + u * k; q->y = cy - (w * cp + d * sp) * k; q->d = e; q->h = h;
         float N = (hx * nx + hy * ny + SZ * n[2]) / 127, sun = o->sun[i * SUNS + J->a] + (o->sun[i * SUNS + J->b] - o->sun[i * SUNS + J->a]) * J->f, sky = o->sky[i] / 255.f;
         float l = (N > 0 ? 1.75f * N * sun / 255 : 0) + (.80f + .18f * n[2] / 127) * (sky + (1 - sky) * .12f);
@@ -230,6 +231,7 @@ static void band(int b, void *arg)
     if (!(J->how & L_KEEPZ)) for (int i = y0 * SW; i < y1 * SW; i++) zb[i] = 1e9f;
     for (int i = 0; i < m->nt; i++) {
         const uint32_t *t = m->t + i * 3; const Pt *p = J->p + t[0], *q = J->p + t[1], *r = J->p + t[2];
+        if (p->d < NEAR || q->d < NEAR || r->d < NEAR) continue;
         float ylo = fminf(p->y, fminf(q->y, r->y)), yhi = fmaxf(p->y, fmaxf(q->y, r->y));
         if (yhi < y0 || ylo >= y1) continue;
         if ((p->h < lo && q->h < lo && r->h < lo) || (p->h > hi && q->h > hi && r->h > hi)) continue;
@@ -285,7 +287,7 @@ static int row_hits(const View *v, float sy, float *x0, float *y0, float *dx, fl
     float c = cosf(v->yaw), s = sinf(v->yaw), cp = cosf(v->el), sp = sinf(v->el), f = v->zoom * FAR, up = v->cy + v->jy - sy, dz = -sp * f + cp * up;
     if (dz > -1) return 0;
     float t = -(v->mid + FAR * sp) / dz, d = -FAR * cp + t * (cp * f + sp * up), u = -t * (v->cx + v->jx);
-    *x0 = c * u + s * d; *y0 = -s * u + c * d; *dx = c * t; *dy = -s * t;
+    *x0 = c * u + s * d + v->ox; *y0 = -s * u + c * d + v->oy; *dx = c * t; *dy = -s * t;
     return 1;
 }
 static float soft_at(const uint8_t *a, float x, float y)

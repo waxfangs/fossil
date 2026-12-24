@@ -51,6 +51,7 @@ A TrimUI Brick Pro app: a photo becomes a printable abstract object. What it doe
 - `-ffast-math` may round the same sum differently in a test and right after it. So limit the whole number used as an index, not the float.
 
 ## Where it stands
+0.4.1: an object can be looked at from all sides, flown around and through (`eye_` in show.c: never closer than 1.9 mm to anything solid, pushed towards what's open), and sent from there (`send_front`). `make flight`: pictures and times of a flight.
 0.4.0: five ways, far apart from each other; stronger checks; FOLD and MELT form in their own way. Tried with objects kept by 0.3.0. Not yet sliced or printed.
 0.3.0: keeping goes straight back to the camera; the table has Send, one code and address for everything; the page is a catalogue with "Get the new ones". Tried with objects kept by 0.2.0. Not yet on a real Brick Pro.
 0.2.0: tidied up. Buttons wait a moment on a new screen (`calm`), so eager hands don't skip the code; "Keeping it" shows before the card is written; Done goes back to the table if you came from there; stopping also stops light and shade; a chime when the object is ready; old logs are kept.

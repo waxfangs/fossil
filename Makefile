@@ -38,6 +38,8 @@ many: test/many.c $(ENGINE) $(HDR)
 > $(CC) $(CFLAGS) $(TESTFLAGS) -o $@ test/many.c $(ENGINE) -lm -lpthread
 reel: test/reel.c show.c look.c gfx.c $(ENGINE) $(HDR)
 > $(CC) $(CFLAGS) -o $@ test/reel.c show.c look.c gfx.c $(ENGINE) -lm -lpthread
+flight: test/flight.c show.c look.c gfx.c $(ENGINE) $(HDR)
+> $(CC) $(CFLAGS) -o $@ test/flight.c show.c look.c gfx.c $(ENGINE) -lm -lpthread
 joints: test/joints.c
 > $(CC) $(CFLAGS) -o $@ test/joints.c -lm
 sheet: test/sheet.c look.c gfx.c $(ENGINE) $(HDR)
@@ -48,5 +50,5 @@ camtest: test/camtest.c test/fakecam.h test/fakecam_ctl.h cam.c video.c log.c $(
 > $(CC) -O2 -g -Wall -Wextra -std=gnu99 -DCAM_FAKE -I. -I$(FF)/include -o $@ test/camtest.c cam.c video.c log.c $(FFLIBS) -lpthread -lm
 
 clean:
-> rm -rf fossil dist pretend camtest many reel sheet joints sendtest
+> rm -rf fossil dist pretend camtest many reel flight sheet joints sendtest
 .PHONY: trimui clean

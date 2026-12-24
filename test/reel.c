@@ -21,7 +21,7 @@ int main(int c, char **v)
     printf("arrives, slowest %.1f ms\n", most * 1000); most = 0;
     for (int i = 0; i < 3; i++) { TIMED(show_make(1.5 + i * 2, .15f + i * .3f)); save(v[4], n++); }
     printf("making, slowest %.1f ms\n", most * 1000);
-    for (int i = 0; i < 8; i++) show_view(.5f, 0, !i);
+    eye_start(.5f); for (int i = 0; i < 8; i++) show_view(!i);
     save(v[4], n++);
     return 0;
 }

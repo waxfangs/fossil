@@ -14,7 +14,13 @@ int  show_object(const Grid *g, const Thing *t);    /* keeps the grid's address:
 int  show_form(double t, double since);
 float show_yaw(double t);                          /* how far round it has turned while the file was made */
 void show_make(double t, float part);               /* the file is being made: 0..1 */
-void show_view(float yaw, float small, int fresh);  /* the object. small: 0 big, 1 moved aside for the code. fresh: 0 if nothing moved, then it gets finer */
+void show_view(int fresh);                          /* the object, from where the eye is. fresh: 0 if nothing moved, then it gets finer */
+/* the eye: round the object, or flying anywhere, also through its openings. It never goes into anything solid */
+void eye_start(float yaw);                          /* where it stands at first */
+void eye_turn(float yaw);
+int  eye_move(float dt, const float *left, const float *right, float rise);     /* the sticks, x y; rise: up or closer. 1: it moved */
+void eye_fly(int on);
+int  eye_flying(void);
 int  show_sharp(void);                              /* 1: it can't get any finer, no need to draw again */
 void show_card(int qr_n, const uint8_t *qr, int x, int y, int size, uint32_t dark, uint32_t light);
 void show_thumb(uint32_t *out, int w, int h, uint32_t ground);

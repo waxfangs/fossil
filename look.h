@@ -16,7 +16,8 @@ typedef struct {
 int  model_make(Model *o, const Grid *g, int every, int slabs, int ground);
 void model_free(Model *o);
 
-typedef struct { float yaw, el, zoom, cx, cy, mid, jx, jy; } View;     /* radians; dots per mm in the middle; where the middle goes; its height, mm */
+typedef struct { float yaw, el, zoom, cx, cy, mid, jx, jy, far, ox, oy; } View;     /* radians; dots per mm in the middle; where the middle goes; its height, mm; how far off the eye is (0: 900 mm); the middle, sideways */
+#define EYE_FAR 900.f
 void view_at(const View *v, float x, float y, float z, float *sx, float *sy);
 
 typedef struct { uint32_t lut[17][256]; uint8_t band[720]; } Ink;      /* the colour of every quarter mm, in every light */

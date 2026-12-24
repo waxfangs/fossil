@@ -15,9 +15,13 @@ USE IT
   A            take the picture. Then just watch. B stops it. A soft chime says when it's ready
   When the object is there:
     A  keep it        B  another one from the same photo        X  a new photo
-    LEFT, RIGHT or the stick turn it
+    the sticks turn it and go closer
   Kept objects go on the table, and you're back at the camera for the next one.
   Y            the table: everything you kept. A looks at one, Y sends, X twice deletes it. L and R turn the page
+  Looking at one from the table:
+    left stick     round it, over it and under it        right stick, or L and R   closer and further
+    A  fly: the left stick flies, the right one looks round, L and R go down and up. You can go through its openings. B lands
+    Y  send this one: it comes first on the page, with its own button        B  back to the table
   MENU twice   leave
 
 TAKE THEM TO YOUR LAPTOP

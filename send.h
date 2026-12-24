@@ -5,6 +5,7 @@
 #ifndef SEND_H
 #define SEND_H
 int  send_start(void);                           /* 0: it can't */
+void send_front(int id);                         /* before send_start: this object comes first on the page, with a button of its own. 0: none */
 void send_stop(void);                            /* cuts off what's still on its way */
 const char *send_url(double now);                /* "" while there's no Wi-Fi; looks again every 2 s */
 typedef struct {

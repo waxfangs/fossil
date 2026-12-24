@@ -9,6 +9,7 @@ static void on(int s) { (void)s; stop = 1; }
 int main(void)
 {
     signal(SIGTERM, on); signal(SIGPIPE, SIG_IGN);
+    if (getenv("FRONT")) send_front(atoi(getenv("FRONT")));
     if (!send_start()) return 1;
     printf("%s\n", send_url(100)); fflush(stdout);
     while (!stop) usleep(50000);

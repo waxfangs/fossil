@@ -1,7 +1,7 @@
 /* for the tests on a computer: buttons from a list.
- * SCRIPT lines: "seconds press <button number>", "seconds stick x y", "seconds shot name", "seconds quit" */
+ * SCRIPT lines: "seconds press <button number>", "seconds stick x y" (stick2: the right one), "seconds shot name", "seconds quit" */
 static struct { double t; char what[12], a[40], b[20]; int done; } act[4000];
-static int nact = -1; static double act0; static float ps_x, ps_y;
+static int nact = -1; static double act0; static float ps_x, ps_y, ps_x2, ps_y2;
 static void pretend_step(int shots)
 {
     if (nact < 0) {
@@ -22,6 +22,7 @@ static void pretend_step(int shots)
         } else if (shots) continue;
         else if (!strcmp(act[i].what, "quit")) stop = 1;
         else if (!strcmp(act[i].what, "stick")) { ps_x = (float)atof(act[i].a); ps_y = (float)atof(act[i].b); }
+        else if (!strcmp(act[i].what, "stick2")) { ps_x2 = (float)atof(act[i].a); ps_y2 = (float)atof(act[i].b); }
         else if (!strcmp(act[i].what, "press")) {
             static const SDL_Keycode k[B_COUNT] = { SDLK_UP, SDLK_DOWN, SDLK_LEFT, SDLK_RIGHT, SDLK_z, SDLK_x, SDLK_a, SDLK_s, SDLK_q, SDLK_w, SDLK_1, SDLK_2, SDLK_RETURN, SDLK_BACKSPACE, SDLK_m };
             SDL_Event e; memset(&e, 0, sizeof(e));
@@ -33,6 +34,8 @@ static void pretend_step(int shots)
     SDL_Event e; memset(&e, 0, sizeof(e));
     e.type = SDL_CONTROLLERAXISMOTION; e.caxis.axis = SDL_CONTROLLER_AXIS_LEFTX; e.caxis.value = (Sint16)(ps_x * 32000); in_event(&e);
     e.caxis.axis = SDL_CONTROLLER_AXIS_LEFTY; e.caxis.value = (Sint16)(ps_y * 32000); in_event(&e);
+    e.caxis.axis = SDL_CONTROLLER_AXIS_RIGHTX; e.caxis.value = (Sint16)(ps_x2 * 32000); in_event(&e);
+    e.caxis.axis = SDL_CONTROLLER_AXIS_RIGHTY; e.caxis.value = (Sint16)(ps_y2 * 32000); in_event(&e);
 }
 static void pretend_buttons(void) { pretend_step(0); }
 static void pretend_shots(void) { pretend_step(1); }

@@ -5,6 +5,7 @@
  *   MAKE    the object becomes a file for the printer
  *   OBJ     the object, to turn around. Keep it, or make another
  *   TABLE   everything that was kept
+ *           From the table it can be flown around and through, and sent
  *   SEND    one code and address for all of it
  *   WAIT    something is being fetched or stopped */
 #include <SDL.h>
@@ -26,7 +27,7 @@
 #include "qr.h"
 #include "log.h"
 
-#define VERSION "0.4.0"
+#define VERSION "0.4.1"
 #define ROSE RGB(0xff9ec4)
 
 enum { CAM, FORM, MAKE, OBJ, SEND, TABLE, WAIT };
@@ -47,6 +48,7 @@ static pthread_t work_th; static int working, job; static volatile int photo_rea
 static Work work; static Grid grid; static Thing thing; static uint32_t seed; static int open_id, open_way; static double ready_at, photo_at;
 
 static float part, yaw, spin_from; static double spin_at; static int kept, moved;     /* kept: its number, 0: not yet */
+static int send_from;                                    /* the object it was opened from, 0: the table */
 static int keeping;                                      /* being saved, the screen says so first */
 static float calm;                                       /* a new screen: buttons wait this long, so eager hands don't skip it */
 static uint8_t qr[QR_N][QR_N]; static char qr_url[64]; static int qr_ok;
@@ -209,13 +211,14 @@ static void height(char *b, int n) { snprintf(b, n, "%.1f cm tall", thing.top / 
 static void draw_object(void)
 {
     double s = T - spin_at; int turning = s < 3.2; char b[40], low[60];
-    if (turning) { yaw = spin_from + (float)(2 * M_PI) * easef((float)s / 3.2f); moved = 1; }
+    if (turning) { yaw = spin_from + (float)(2 * M_PI) * easef((float)s / 3.2f); eye_turn(yaw); moved = 1; }
     if (!moved && show_sharp()) return;
-    show_view(yaw, 0, moved); moved = 0;
-    height(b, sizeof(b)); supports_say(&thing, low, sizeof(low)); head(b, low);
+    show_view(moved); moved = 0;
+    if (!eye_flying()) { height(b, sizeof(b)); supports_say(&thing, low, sizeof(low)); head(b, low); }
     uint32_t c = way == PIECES ? ROSE : SKIN[way].ground;
     if (keeping) { strip(c); centre(SW / 2, SH - BAR / 2 - g_text_h(F(MID)) / 2, F(MID), SKIN[way].ink, "Keeping it"); }
-    else if (kept) { bar(c, NULL, "Table"); choice(SW / 2, "Turn"); }
+    else if (eye_flying()) { strip(c); g_text(36, SH - BAR / 2 - g_text_h(F(LOW)) / 2, F(LOW), SKIN[way].ink, 1, "Left stick flies, right stick looks"); button(SW - 36 - button_w("Land"), "B", "Land"); }
+    else if (kept) { bar(c, "Fly", "Table"); int w = button_w("Send"); button(SW / 2 - w / 2, "Y", "Send"); }
     else { bar(c, "Keep it", "Another"); int w = button_w("New photo"); button(SW / 2 - w / 2 + 6, "X", "New photo"); }
 }
 static void draw_send(void)
@@ -237,6 +240,7 @@ static void draw_send(void)
     }
     g_text(36, 20, F(BIG), SKIN[way].ink, 1, st.busy ? "On its way" : !code ? "Turn on Wi-Fi to send" : st.sent ? "Look in your downloads" : "Open this on your laptop");
     if (st.busy) snprintf(b, sizeof(b), "%d%%", pc);
+    else if (send_from) snprintf(b, sizeof(b), "Object %d comes first", send_from);
     else if (st.fresh) snprintf(b, sizeof(b), "%d new of %d", st.fresh, st.all);
     else snprintf(b, sizeof(b), "All %d collected", st.all);
     g_text(SW - 36 - g_text_w(F(LOW), b), 32, F(LOW), SKIN[way].ink, 1, b);
@@ -286,19 +290,23 @@ static void buttons(float dt)
         if (mode == MAKE) {
             float to = IS(file_ready) ? 1 : fminf(.9f, file_part), most = dt / 5.5f;
             part += clampf(to - part, 0, most);
-            if (part > .9995f) { join(); spin_from = yaw = show_yaw(T - mode_at); spin_at = T; snd_play(S_READY); go(OBJ); }
+            if (part > .9995f) { join(); spin_from = yaw = show_yaw(T - mode_at); eye_start(yaw); spin_at = T; snd_play(S_READY); go(OBJ); }
         }
         break;
     case OBJ: {
         if (keeping) { if (keeping++ > 1) { keeping = 0; keep_it(); moved = 1; } break; }      /* (after the screen has said so) */
-        float x, y; in_stick(&x, &y); (void)y; x += in_held(B_RIGHT) - in_held(B_LEFT) + in_held(B_R1) - in_held(B_L1);
-        if (fabsf(x) > .05f) { yaw += clampf(x, -1, 1) * 2 * dt; moved = 1; spin_at = -100; }
-        if (p[B_A]) { if (!kept) keeping = moved = 1; }
+        float l[2], r[2], *d = eye_flying() ? r : l; in_stick(l, l + 1); in_stick2(r, r + 1);        /* the cross turns it too; flying it looks round */
+        d[0] = clampf(d[0] + in_held(B_RIGHT) - in_held(B_LEFT), -1, 1); d[1] = clampf(d[1] + in_held(B_DOWN) - in_held(B_UP), -1, 1);
+        if (l[0] != 0 || l[1] != 0 || r[0] != 0 || r[1] != 0) spin_at = -100;
+        if (eye_move(dt, l, r, in_held(B_R1) - in_held(B_L1))) { moved = 1; spin_at = -100; }
+        if (eye_flying()) { if (p[B_B] || p[B_A]) { eye_fly(0); moved = 1; } break; }
+        if (p[B_A]) { if (!kept) keeping = moved = 1; else { spin_at = -100; eye_fly(1); moved = 1; } }
+        else if (p[B_Y] && kept) { send_front(kept); if (send_start()) { send_from = kept; go(SEND); } else say("The page couldn't start"); }
         else if (p[B_B]) { if (kept) { clear_all(); way = cam_way; show_way(way); read_table(); go(TABLE); } else { remove(NEW_STL); new_object(); } }
         else if (p[B_X] && !kept) discard();
         break; }
     case SEND:
-        if (p[B_A] || p[B_B]) { send_stop(); go(TABLE); }
+        if (p[B_A] || p[B_B]) { send_stop(); go(send_from ? OBJ : TABLE); send_from = 0; }
         break;
     case TABLE:
         if (T - drop_at < 4) {                           /* really? */
@@ -314,7 +322,7 @@ static void buttons(float dt)
         if (p[B_UP] && sel >= COLS) { sel -= COLS; drop_at = -100; }
         if (p[B_B]) { have_live = 0; go(CAM); }
         else if (p[B_A] && nids) { open_id = ids[sel]; if (begin(J_OPEN)) go(WAIT); }
-        else if (p[B_Y] && nids) { if (send_start()) go(SEND); else say("The page couldn't start"); }          /* (without Wi-Fi it waits for it) */
+        else if (p[B_Y] && nids) { send_front(0); if (send_start()) go(SEND); else say("The page couldn't start"); }          /* (without Wi-Fi it waits for it) */
         else if (p[B_X] && nids) drop_at = T;
         break;
     case WAIT:
@@ -322,7 +330,7 @@ static void buttons(float dt)
         if (job == J_OPEN) {
             join();
             if (failed) { clear_all(); go(TABLE); say("This one can't be opened"); }
-            else { way = open_way; kept = open_id; yaw = .5f; spin_at = -100;
+            else { way = open_way; kept = open_id; yaw = .5f; eye_start(yaw); spin_at = -100;
                 static uint32_t big[BIG_W * BIG_H];       /* kept before 0.3.0: now it gets its larger picture too */
                 if (!store_big(kept, big)) { show_thumb(big, BIG_W, BIG_H, TABLE_BG); store_put_big(kept, big); }
                 go(OBJ); }

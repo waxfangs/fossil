@@ -91,6 +91,9 @@ static void recount(void)
 
 /* ---------- the page ---------- */
 
+static volatile int front;
+void send_front(int id) { front = id; }
+
 static const char HEAD[] =
 "<!doctype html><html lang=en><head><meta charset=utf-8><meta name=viewport content='width=device-width,initial-scale=1'><title>FOSSIL</title><style>"
 "*{box-sizing:border-box}body{margin:0;background:#e9eef2;color:#0b1b26;font:17px/1.45 system-ui,sans-serif}main{max-width:1240px;margin:0 auto;padding:0 24px 64px}"
@@ -100,6 +103,7 @@ static const char HEAD[] =
 ".all{display:grid;grid-template-columns:repeat(auto-fill,minmax(min(100%,500px),1fr));gap:20px}"
 "article{background:#fff;border-radius:16px;overflow:hidden}.two{display:grid;grid-template-columns:248fr 384fr;aspect-ratio:632/288;background:#f3f3ef}.two img{display:block;width:100%;height:100%;object-fit:cover;min-height:0}"
 ".say{display:flex;gap:4px 16px;flex-wrap:wrap;justify-content:space-between;align-items:end;padding:14px 18px 16px}mark{background:#ffd43b;color:#17130f;font-size:14px;font-weight:700;border-radius:6px;padding:3px 8px;margin-left:10px;vertical-align:4px}"
+".front{display:flex;flex-wrap:wrap;background:#f3f3ef;border-radius:16px;overflow:hidden;margin-bottom:28px}.front>img{width:min(100%,330px);display:block}.front>div{background:#fff;flex:1 1 280px;padding:28px;display:flex;flex-direction:column;gap:10px;justify-content:center;align-items:flex-start}.front h2{font-size:34px}.front .go{margin-top:10px}"
 "</style></head><body><main>";
 
 static void page(int fd)
@@ -113,7 +117,13 @@ static void page(int fd)
     ADD("%s<header><h1>%d object%s</h1><div class=get>", HEAD, n, n == 1 ? "" : "s");
     if (fresh) ADD("<p>%d new, %.0f MB, in one zip</p><a class=go href=new.zip>Get the new ones</a>", fresh, mb < 1 ? 1 : mb);
     else if (files) ADD("<p>You have them all. <a href=all.zip>Get all of them again</a></p>");
-    ADD("</div></header><div class=all>");
+    ADD("</div></header>");
+    int top = front; for (int i = 0; i < n; i++) if (o[i].id == top && o[i].size) {      /* the one that's on the Brick's screen */
+        Thing t; ADD("<section class=front><img src='object-%03d.bmp' alt='Object %d'><div><p>On your Brick now</p><h2>Object %d</h2>", top, top, top);
+        if (store_about(top, &t)) { supports_say(&t, s, sizeof(s)); ADD("<p>%.1f cm tall. %s.</p>", t.top / 10, s); }
+        ADD("<a class=go href='object-%03d.stl'>Get this one</a></div></section>", top);
+    }
+    ADD("<div class=all>");
     for (int i = 0; i < n; i++) {
         Thing t; int id = o[i].id, know = store_about(id, &t);
         ADD("<article><div class=two><img loading=lazy src='object-%03d.bmp' alt='Object %d'><img loading=lazy src='photo-%03d.bmp' alt='The photo it came from'></div><div class=say><div><h2>Object %d%s</h2>", id, id, id, id, o[i].fresh ? "<mark>New</mark>" : "");
@@ -124,7 +134,7 @@ static void page(int fd)
     }
     ADD("</div>%s", n ? "<p style='margin-top:28px'>Print them in mm, just as they are.</p>" : "<p>Objects you keep on the Brick are shown here.</p>");
     /* it notices by itself when something was collected or kept, also after the Brick's screen was closed and opened again */
-    ADD("<script>setInterval(function(){if(!document.hidden)fetch('state',{cache:'no-store'}).then(function(r){return r.ok?r.text():''}).then(function(t){if(t&&t!='%d %d')location.reload()}).catch(function(){})},3000)</script></main></body></html>", n, fresh);
+    ADD("<script>setInterval(function(){if(!document.hidden)fetch('state',{cache:'no-store'}).then(function(r){return r.ok?r.text():''}).then(function(t){if(t&&t!='%s')location.reload()}).catch(function(){})},3000)</script></main></body></html>", (snprintf(s, sizeof(s), front ? "%d %d %d" : "%d %d", n, fresh, front), s));
     reply(fd, 200, b, k < cap ? k : cap - 1);
     free(b);
 }
@@ -132,7 +142,7 @@ static void state(int fd)
 {
     One o[MOST]; int n = everything(o), f = 0; char b[40];
     for (int i = 0; i < n; i++) f += o[i].fresh;
-    snprintf(b, sizeof(b), "%d %d", n, f); say_no(fd, 200, b);
+    snprintf(b, sizeof(b), front ? "%d %d %d" : "%d %d", n, f, front); say_no(fd, 200, b);
 }
 
 /* pictures, as the plainest kind of picture file there is. d has 54 free bytes in front */

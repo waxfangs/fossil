@@ -36,7 +36,7 @@ void show_way(int w) { way = w; }
 static View look_from(float yaw)
 {
     int flat = way == LIFT || way > PIECES;              /* the photo lies under it, so it's seen from a little higher */
-    View v = { yaw, way == LIFT ? .52f : flat ? .43f : .25f, 0, SW / 2.f, 0, top / 2, 0, 0 };
+    View v = { yaw, way == LIFT ? .52f : flat ? .43f : .25f, 0, SW / 2.f, 0, top / 2, 0, 0, 0, 0, 0 };
     if (flat) { v.zoom = clamp(560 / (top * .87f + 52), 2.6f, 3.9f); v.mid = top * .36f; v.cy = 366 + (top * .5f - v.mid) * v.zoom * .3f; }
     else { v.zoom = clamp(585 / (top * .97f + 34), 3, 6); v.cy = 352; }
     return v;
@@ -104,7 +104,7 @@ static void blend(const uint32_t *b, float k) { int q = (int)(k * 256); for (int
 static int form_lift(double t, double since)
 {
     static float h[CX * CY]; static uint32_t c[CX * CY];
-    View to = since >= 0 ? look_from(.49f) : (View){ .49f, .52f, 3.7f, SW / 2, 372, 42, 0, 0 }, v = to; static View was; static int have;
+    View to = since >= 0 ? look_from(.49f) : (View){ .49f, .52f, 3.7f, SW / 2, 372, 42, 0, 0, 0, 0, 0 }, v = to; static View was; static int have;
     if (t < .02) have = 0;
     if (since >= 0 && have) { float k = ease((float)since / 1.2f); v.zoom = lerp(was.zoom, to.zoom, k); v.cy = lerp(was.cy, to.cy, k); v.mid = lerp(was.mid, to.mid, k); }
     if (since < 0) { was = to; have = 1; }
@@ -389,7 +389,7 @@ static void fold_cloth(double t, double since)
 }
 static View tip_over(double since)                       /* from straight above, where the photo fills the screen, down to where the object is looked at */
 {
-    View to = look_from(.5f), v = { 0, (float)M_PI / 2 - .001f, SW / 200.f, SW / 2, SH / 2, 0, 0, 0 };
+    View to = look_from(.5f), v = { 0, (float)M_PI / 2 - .001f, SW / 200.f, SW / 2, SH / 2, 0, 0, 0, 0, 0, 0 };
     float k = since < 0 ? 0 : ease((float)since / 1.7f);
     v.el = lerp(v.el, to.el, k); v.yaw = lerp(0, to.yaw, k); v.zoom = lerp(v.zoom, to.zoom, k); v.cy = lerp(v.cy, to.cy, k); v.mid = lerp(0, to.mid, k);
     return v;
@@ -542,17 +542,93 @@ void show_make(double t, float p) { if (way == LIFT) make_lift(t, p); else if (w
 
 static uint16_t *sum; static int nsum;
 int show_sharp(void) { return nsum >= 8; }
-void show_view(float yaw, float small, int fresh)
+/* where the eye is: a place it looks at, and how far off it is. Round the object it's far away; flying, that place is always 60 mm ahead */
+typedef struct { float yaw, el, x, y, z, far, zoom, cy; } Eye;
+#define LENS 760.f                                       /* flying it sees 68 degrees */
+#define AHEAD 60.f
+static Eye eye, from; static int flying; static float change = 1, tilt, near_ = 1, vel[6], fx, fy, fz;       /* fx fy fz: where it flies */
+static Eye round_it(float yaw) { View v = look_from(yaw); return (Eye){ yaw, tilt, 0, 0, v.mid, EYE_FAR, v.zoom * near_, v.cy }; }
+void eye_start(float yaw) { near_ = 1; tilt = look_from(yaw).el; flying = 0; change = 1; memset(vel, 0, sizeof(vel)); eye = round_it(yaw); }
+void eye_turn(float yaw) { eye.yaw = yaw; }
+int eye_flying(void) { return flying; }
+static int solid_at(float x, float y, float z)
+{
+    int i = (int)floorf(x / GH + GN * .5f), j = (int)floorf(y / GH + GN * .5f), k = (int)floorf(z / GH);
+    return grid && i >= 0 && j >= 0 && k >= 0 && i < GN && j < GN && k < grid->nz && grid->o[((size_t)k * GN + j) * GN + i] >= 128;
+}
+static int room(float x, float y, float z, float r)      /* is there nothing within r of it? */
+{
+    if (z < r || solid_at(x, y, z)) return 0;
+    for (int k = 0; k < 26; k++) { float w = 1 - (2 * k + 1) / 26.f, h = sqrtf(1 - w * w), a = k * 2.39996f; if (solid_at(x + r * h * cosf(a), y + r * h * sinf(a), z + r * w)) return 0; }
+    return 1;
+}
+/* which way is it open? Away from whatever is within r, so it glides round things and into openings instead of standing with its nose against them */
+static void open_way(float r, float *o)
+{
+    o[0] = o[1] = o[2] = 0; if (fz < r) o[2] = 1 - fz / r;
+    for (int k = 0; k < 40; k++) { float w = 1 - (2 * k + 1) / 40.f, h = sqrtf(1 - w * w), a = k * 2.39996f, d[3] = { h * cosf(a), h * sinf(a), w }; for (float q = 2.5f; q <= r; q += 1.5f) if (solid_at(fx + q * d[0], fy + q * d[1], fz + q * d[2])) { for (int i = 0; i < 3; i++) o[i] -= d[i] * (1 - (q - 2) / r) * .16f; break; } }
+}
+static void eye_ahead(void)                              /* the place it looks at, from where it flies */
+{
+    float c = cosf(eye.yaw), s = sinf(eye.yaw), cp = cosf(eye.el), sp = sinf(eye.el);
+    eye.x = fx + s * cp * AHEAD; eye.y = fy + c * cp * AHEAD; eye.z = fz - sp * AHEAD; eye.far = AHEAD; eye.zoom = LENS / AHEAD; eye.cy = TOPH / 2;
+}
+void eye_fly(int on)
+{
+    if (on == flying) return;
+    from = eye; change = 0; flying = on; memset(vel, 0, sizeof(vel));
+    if (on) {                                            /* it begins where the object looks just as big as it did */
+        float d = clamp(LENS / eye.zoom, 40, 260), c = cosf(eye.yaw), s = sinf(eye.yaw), cp = cosf(eye.el), sp = sinf(eye.el);
+        for (; d < 300; d += 5) { fx = eye.x - s * cp * d; fy = eye.y - c * cp * d; fz = fmaxf(eye.z + sp * d, 3); if (room(fx, fy, fz, 6)) break; }
+        eye_ahead();
+    } else { tilt = look_from(eye.yaw).el; near_ = 1; eye = round_it(eye.yaw); }
+}
+int eye_move(float dt, const float *l, const float *r, float rise)
+{
+    float want[6] = { l[0], l[1], r[0], r[1], rise, 0 }, most = 0;
+    for (int i = 0; i < 5; i++) { vel[i] += (want[i] - vel[i]) * fminf(1, dt * (flying ? 5 : 11)); if (fabsf(vel[i]) < .004f && want[i] == 0) vel[i] = 0; most = fmaxf(most, fabsf(vel[i])); }      /* it glides to a stop */
+    if (change < 1) { change = fminf(1, change + dt / .9f); if (most == 0) return 1; }
+    if (most == 0) return 0;
+    if (!flying) {
+        float yaw = eye.yaw + (vel[0] + vel[2]) * 2 * dt;
+        tilt = clamp(tilt - vel[1] * 1.3f * dt, .02f, 1.53f); near_ = clamp(near_ * expf((vel[4] - vel[3]) * 1.3f * dt), .75f, 3.4f);
+        eye = round_it(yaw);
+        return 1;
+    }
+    eye.yaw += vel[2] * 1.7f * dt; eye.el = clamp(eye.el + vel[3] * 1.3f * dt, -1.45f, 1.5f);
+    float space = 4; for (float q = 6; q < 60 && room(fx, fy, fz, q); q *= 1.5f) space = q;      /* slower where it's narrow */
+    float v = (14 + space * 1.5f) * dt, c = cosf(eye.yaw), s = sinf(eye.yaw), cp = cosf(eye.el), sp = sinf(eye.el), go = -vel[1] * v, side = vel[0] * v;
+    float d[3] = { c * side + s * cp * go, -s * side + c * cp * go, vel[4] * v - sp * go };
+    float o[3], push = v * fminf(1, fabsf(vel[0]) + fabsf(vel[1]) + fabsf(vel[4])) * 1.1f; open_way(9, o); for (int k = 0; k < 3; k++) d[k] += o[k] * push;
+    int n = (int)(sqrtf(d[0] * d[0] + d[1] * d[1] + d[2] * d[2]) / .8f) + 1;
+    for (int k = 0; k < 3; k++) d[k] /= n;
+    for (; n > 0; n--) for (int k = 0; k < 3; k++) {     /* small steps, each direction by itself: along a wall it slides */
+        float q[3] = { fx, fy, fz }; q[k] += d[k];
+        if (fabsf(q[0]) < 220 && fabsf(q[1]) < 220 && q[2] < 260 && room(q[0], q[1], q[2], 1.9f)) { fx = q[0]; fy = q[1]; fz = q[2]; }
+    }
+    eye_ahead();
+    return 1;
+}
+static View eye_view(void)
+{
+    Eye e = eye; float k = ease(change);
+    if (k < 1) {
+        float turn = remainderf(e.yaw - from.yaw, 2 * (float)M_PI);
+        e.yaw = from.yaw + turn * k; e.el = lerp(from.el, e.el, k); e.x = lerp(from.x, e.x, k); e.y = lerp(from.y, e.y, k); e.z = lerp(from.z, e.z, k); e.cy = lerp(from.cy, e.cy, k);
+        e.far = expf(lerp(logf(from.far), logf(e.far), k)); e.zoom = expf(lerp(logf(from.zoom), logf(e.zoom), k));
+    }
+    return (View){ e.yaw, e.el, e.zoom, SW / 2.f, e.cy, e.z, 0, 0, e.far, e.x, e.y };
+}
+void show_view(int fresh)
 {
     static const float jx[8] = { 0, .25f, -.375f, .125f, -.125f, .375f, -.25f, .4375f }, jy[8] = { 0, -.375f, .125f, .4375f, -.25f, .0625f, .3125f, -.125f };
-    View v = look_from(yaw); uint32_t bg = way == PIECES ? ROSE : SKIN[way].ground;
-    if (small > 0) { v.zoom *= lerp(1, .74f, small); v.cx = lerp(v.cx, 238, small); v.cy = lerp(v.cy, 400, small); }
+    View v = eye_view(); uint32_t bg = way == PIECES ? ROSE : SKIN[way].ground;
     if (!sum) sum = malloc(SW * SH * 3 * 2);
     if (fresh || !sum) nsum = 0;
     if (nsum >= 8) return;
     v.jx = jx[nsum]; v.jy = jy[nsum];
     if (way > PIECES && !cloth_done) { if (way == MELT) pool(); else fold_cloth(6, 6); }         /* (opened from the table: it didn't see it form) */
-    ground_card = way == LIFT; ground_draw(&body, &v, bg, way == LIFT ? pic : way > PIECES ? cloth : NULL, SW / 2, SH / 2, 1); ground_card = 1;
+    ground_card = way == LIFT && v.far > 850; ground_draw(&body, &v, bg, way == LIFT ? pic : way > PIECES ? cloth : NULL, SW / 2, SH / 2, 1); ground_card = 1;
     model_draw(&body, &v, &ink, L_PLAIN, -1, 1e6f, NULL);
     nsum++;
     if (!sum) return;
