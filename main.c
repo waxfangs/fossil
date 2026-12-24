@@ -4,8 +4,8 @@
  *   FORM    the photo changes into the object
  *   MAKE    the object becomes a file for the printer
  *   OBJ     the object, to turn around. Keep it, or make another
- *   TAKE    kept: a code to take the file home
  *   TABLE   everything that was kept
+ *   SEND    one code and address for all of it
  *   WAIT    something is being fetched or stopped */
 #include <SDL.h>
 #include <stdio.h>
@@ -26,10 +26,10 @@
 #include "qr.h"
 #include "log.h"
 
-#define VERSION "0.2.0"
+#define VERSION "0.3.0"
 #define ROSE RGB(0xff9ec4)
 
-enum { CAM, FORM, MAKE, OBJ, TAKE, TABLE, WAIT };
+enum { CAM, FORM, MAKE, OBJ, SEND, TABLE, WAIT };
 static int mode = CAM, way = LIFT, cam_way = LIFT;
 static volatile sig_atomic_t stop;
 static double T, mode_at, leave_at = -100, drop_at = -100, note_at = -100;
@@ -47,15 +47,13 @@ static pthread_t work_th; static int working, job; static volatile int photo_rea
 static Work work; static Grid grid; static Thing thing; static uint32_t seed; static int open_id, open_way; static double ready_at, photo_at;
 
 static float part, yaw, spin_from; static double spin_at; static int kept, moved;     /* kept: its number, 0: not yet */
-static int keeping, from_table;                          /* keeping: being saved, the screen says so first; from_table: it goes back there */
+static int keeping;                                      /* being saved, the screen says so first */
 static float calm;                                       /* a new screen: buttons wait this long, so eager hands don't skip it */
 static uint8_t qr[QR_N][QR_N]; static char qr_url[64]; static int qr_ok;
 
-#define MOST 2000
 #define COLS 8
 #define PAGE 32
 static int ids[MOST], nids, sel, page_at = -1; static uint32_t (*thumbs)[THUMB_W * THUMB_H]; static uint8_t thumb_ok[PAGE];
-static uint32_t big_thumb[248 * 288];
 
 static void on_signal(int s) { (void)s; stop = 1; }
 static float clampf(float v, float a, float b) { return v < a ? a : v > b ? b : v; }
@@ -63,8 +61,8 @@ static float easef(float x) { x = clampf(x, 0, 1); return x * x * (3 - 2 * x); }
 static void say(const char *s) { snprintf(note, sizeof(note), "%s", s); note_at = T; dirty = 1; }
 static void go(int m)
 {
-    static const char *N[] = { "camera", "form", "make", "object", "take", "table", "wait" };
-    mode = m; mode_at = T; drop_at = -100; calm = m == OBJ || m == TAKE ? .8f : m == CAM ? .5f : m == TABLE ? .25f : 0; if (T - note_at > .05) note_at = -100; dirty = 1; moved = 1; nlog("-> %s", N[m]);
+    static const char *N[] = { "camera", "form", "make", "object", "send", "table", "wait" };
+    mode = m; mode_at = T; drop_at = -100; calm = m == OBJ ? .8f : m == CAM ? .5f : m == TABLE ? .25f : 0; if (T - note_at > .05) note_at = -100; dirty = 1; moved = 1; nlog("-> %s", N[m]);
 }
 
 /* ---------- letters and buttons ---------- */
@@ -156,7 +154,7 @@ static int begin(int what)
 static void new_object(void)
 {
     struct { double t; int p; } z = { now_s(), getpid() }; uint32_t h = seed * 31 + 7; for (size_t i = 0; i < sizeof(z); i++) h = (h ^ ((uint8_t *)&z)[i]) * 16777619u;
-    seed = h % 40000000; kept = from_table = 0;
+    seed = h % 40000000; kept = 0;
     if (store_free_mb() < 120) { say("The SD card is nearly full"); go(CAM); return; }
     if (begin(J_NEW)) go(FORM);
 }
@@ -186,7 +184,9 @@ static void draw_table(void)
         if (nids > PAGE) snprintf(b, sizeof(b), "Object %d, page %d of %d", ids[sel], sel / PAGE + 1, (nids - 1) / PAGE + 1); else snprintf(b, sizeof(b), "Object %d", ids[sel]);
         g_text(SW - 36 - g_text_w(F(LOW), b), 32, F(LOW), SKIN[way].ink, 1, b);
         if (T - drop_at < 4) { bar(TABLE_BG, NULL, "Leave it"); button(36, "X", "Delete it for good"); }
-        else { bar(TABLE_BG, "Look", "Camera"); int w = button_w("Delete"); button(SW / 2 - w / 2, "X", "Delete"); }
+        else { bar(TABLE_BG, "Look", "Camera"); /* four buttons, the same space between them */
+            int w[4] = { button_w("Look"), button_w("Send"), button_w("Delete"), button_w("Camera") }, gap = (SW - 72 - w[0] - w[1] - w[2] - w[3]) / 3;
+            button(36 + w[0] + gap, "Y", "Send"); button(36 + w[0] + w[1] + 2 * gap, "X", "Delete"); }
     } else { head("Nothing on the table yet", "Objects you keep are put here"); bar(TABLE_BG, NULL, "Camera"); }
 }
 
@@ -205,75 +205,54 @@ static void draw_camera(void)
     button(SW - 36 - button_w("Table"), "Y", "Table");
 }
 static void height(char *b, int n) { snprintf(b, n, "%.1f cm tall", thing.top / 10); }
-static const char *supports(void)
-{
-    static char b[60]; int n = thing.v.spots;
-    if (!n) return "No supports needed";
-    if (n == 1) return thing.v.trapped < .3f ? "1 support, easy to reach" : "1 support";
-    snprintf(b, sizeof(b), thing.v.trapped < .3f ? "%d supports, easy to reach" : "%d supports", n);
-    return b;
-}
 static void draw_object(void)
 {
-    double s = T - spin_at; int turning = s < 3.2; char b[40];
+    double s = T - spin_at; int turning = s < 3.2; char b[40], low[60];
     if (turning) { yaw = spin_from + (float)(2 * M_PI) * easef((float)s / 3.2f); moved = 1; }
     if (!moved && show_sharp()) return;
     show_view(yaw, 0, moved); moved = 0;
-    height(b, sizeof(b)); head(b, supports());
+    height(b, sizeof(b)); supports_say(&thing, low, sizeof(low)); head(b, low);
     uint32_t c = way == PIECES ? ROSE : SKIN[way].ground;
     if (keeping) { strip(c); centre(SW / 2, SH - BAR / 2 - g_text_h(F(MID)) / 2, F(MID), SKIN[way].ink, "Keeping it"); }
-    else if (kept) { bar(c, "Take it", "Table"); choice(SW / 2, "Turn"); }
+    else if (kept) { bar(c, NULL, "Table"); choice(SW / 2, "Turn"); }
     else { bar(c, "Keep it", "Another"); int w = button_w("New photo"); button(SW / 2 - w / 2 + 6, "X", "New photo"); }
 }
-static void draw_take(void)
+static void draw_send(void)
 {
-    const char *url = send_url(T); SendState st; char b[80]; int n = QR_N;
-    static int was_sent, was_busy; static char was_url[64]; float in = easef((float)(T - mode_at) / .7f);
-    send_state(&st);
-    if (T - mode_at > .8 && !dirty && !strcmp(was_url, url) && was_sent == st.sent && was_busy == (st.busy ? (int)(st.part * 50) : -1) && (way != LIFT || show_sharp())) return;
-    if (strcmp(was_url, url) || was_sent != st.sent || was_busy != (st.busy ? (int)(st.part * 50) : -1)) moved = 1;
-    was_sent = st.sent; was_busy = st.busy ? (int)(st.part * 50) : -1; snprintf(was_url, sizeof(was_url), "%s", url);
+    const char *url = send_url(T); SendState st; char b[80]; send_state(&st);
+    static SendState was; static char was_url[64]; int pc = st.busy ? (int)(st.part * 100) : -1; static int was_pc;
+    if (!dirty && !strcmp(was_url, url) && was_pc == pc && !memcmp(&was.sent, &st.sent, 3 * sizeof(int))) return;
+    was = st; was_pc = pc; snprintf(was_url, sizeof(was_url), "%s", url);
     if (url[0] && strcmp(url, qr_url)) { qr_ok = qr_make(url, qr); snprintf(qr_url, sizeof(qr_url), "%s", url); }
-    int code = url[0] && qr_ok; uint32_t c = SKIN[way].ground;
-    const char *big = st.sent ? "It's yours" : st.busy ? "On its way" : code ? "Scan to take it" : "Kept", *low = NULL;
-    if (way == LIFT) {
-        show_view(yaw, in, moved || T - mode_at < .8); moved = 0;
-        if (code) show_card(n, &qr[0][0], 512 + (int)((1 - in) * 560), 118, 452, RGB(0x0b1b26), RGB(0xffffff));
-    } else if (way == SLICE) show_letters(n, code ? &qr[0][0] : NULL);
-    else {
-        c = TABLE_BG; g_fill(c); read_page(0);
-        int k = 0;                                        /* the newest is the big one, the others lie around it */
-        for (int i = 0; i < PAGE; i++) { int x = i % COLS, y = i / COLS; if (y >= 1 && y <= 2 && x >= 2 && x <= (code ? 5 : 3)) continue; while (k < PAGE && k < nids && ids[k] == kept) k++; if (k < PAGE && k < nids) { if (thumb_ok[k]) put(thumbs[k], THUMB_W, THUMB_H, x * 128, 84 + y * 148); k++; } }
-        g_rect(2 * 128 + 4, 84 + 148 + 4, 248, 288, ROSE, 1); put(big_thumb, 248, 288, 2 * 128 + 4, 84 + 148 + 4);
-        if (code) show_card(n, &qr[0][0], 4 * 128 + 4, 84 + 148 + 24, 248, RGB(0x17130f), RGB(0xffffff));
+    int code = url[0] && qr_ok;
+    g_fill(TABLE_BG); read_page(0);                       /* the table, with the code in the middle of it */
+    for (int i = 0, k = 0; i < PAGE; i++) { int x = i % COLS; if (code && x >= 2 && x <= 5) continue; if (k < nids && thumb_ok[k]) put(thumbs[k], THUMB_W, THUMB_H, x * 128, 84 + i / COLS * 148); k++; }
+    if (code) {
+        g_rect(256, 84, 512, 586, RGB(0xffffff), 1);
+        show_card(QR_N, &qr[0][0], 256 + 14, 84 + 6, 484, RGB(0x17130f), RGB(0xffffff));
+        g_rect(754, 84, 14, 586, RGB(0xffffff), 1); g_rect(256, 574, 512, 96, RGB(0xffffff), 1);      /* one sheet: no shadow inside it */
+        int f = g_text_w(F(MID), url + 7) <= 490 ? F(MID) : F(LOW);
+        g_text(512 - g_text_w(f, url + 7) / 2, 84 + 534 - g_text_h(f) / 2, f, RGB(0x17130f), 1, url + 7);
     }
-    if (st.busy) { snprintf(b, sizeof(b), "%d%%", (int)(st.part * 100)); low = b; }
-    else if (st.sent) low = "Look in your downloads";
-    else if (!code) { snprintf(b, sizeof(b), "Object %d is on the card. Turn on Wi-Fi to send it", kept); low = b; }
-    if (way == LIFT) head(big, low);
-    else if (way == PIECES) { snprintf(b, sizeof(b), "%d on the table", nids); g_text(36, 20, F(BIG), SKIN[way].ink, 1, b); if (low || code) g_text(SW - 36 - g_text_w(F(LOW), low && !code ? "Turn on Wi-Fi to send it" : big), 32, F(LOW), SKIN[way].ink, 1, low && !code ? "Turn on Wi-Fi to send it" : big); }
-    bar(c, "Done", NULL);
-    if (way == SLICE) { const char *s = code || st.sent ? big : "Kept. Turn on Wi-Fi to send it"; g_text(SW - 36 - g_text_w(F(MID), s), SH - BAR / 2 - g_text_h(F(MID)) / 2, F(MID), SKIN[way].ink, 1, s); }
-    else if (code) { const char *s = url + 7; g_text(SW - 36 - g_text_w(F(LOW), s), SH - BAR / 2 - g_text_h(F(LOW)) / 2, F(LOW), SKIN[way].ink, 1, s); }
+    g_text(36, 20, F(BIG), SKIN[way].ink, 1, st.busy ? "On its way" : !code ? "Turn on Wi-Fi to send" : st.sent ? "Look in your downloads" : "Open this on your laptop");
+    if (st.busy) snprintf(b, sizeof(b), "%d%%", pc);
+    else if (st.fresh) snprintf(b, sizeof(b), "%d new of %d", st.fresh, st.all);
+    else snprintf(b, sizeof(b), "All %d collected", st.all);
+    g_text(SW - 36 - g_text_w(F(LOW), b), 32, F(LOW), SKIN[way].ink, 1, b);
+    bar(TABLE_BG, NULL, "Done");
 }
 
 /* ---------- doing things ---------- */
 
 static void keep_it(void)
 {
-    static uint32_t th[THUMB_W * THUMB_H];
+    static uint32_t th[THUMB_W * THUMB_H], big[BIG_W * BIG_H];
     show_thumb(th, THUMB_W, THUMB_H, TABLE_BG);
-    show_thumb(big_thumb, 248, 288, ROSE);
-    kept = store_keep(&grid, &thing, way, shot, th);
+    show_thumb(big, BIG_W, BIG_H, TABLE_BG);
+    kept = store_keep(&grid, &thing, way, shot, th, big);
     if (!kept) { say("The SD card is full"); return; }
     sel = 0;
-}
-static void take_it(void)
-{
-    char b[100]; snprintf(b, sizeof(b), "%.1f cm tall. %s.", thing.top / 10, supports());
-    show_thumb(big_thumb, 248, 288, ROSE); read_table();
-    send_start(kept, b);                                  /* (without Wi-Fi the page waits for it) */
-    go(TAKE);
+    clear_all(); way = cam_way; show_way(way); have_live = 0; go(CAM); calm = 1;          /* straight back, but A pressed twice doesn't take a picture */
 }
 static void save_way(void) { FILE *f = fopen("settings.txt", "w"); if (f) { fprintf(f, "way = %d\n", cam_way); fclose(f); } }
 
@@ -310,21 +289,21 @@ static void buttons(float dt)
         }
         break;
     case OBJ: {
-        if (keeping) { if (keeping++ > 1) { keeping = 0; keep_it(); if (kept) take_it(); moved = 1; } break; }      /* (after the screen has said so) */
+        if (keeping) { if (keeping++ > 1) { keeping = 0; keep_it(); moved = 1; } break; }      /* (after the screen has said so) */
         float x, y; in_stick(&x, &y); (void)y; x += in_held(B_RIGHT) - in_held(B_LEFT) + in_held(B_R1) - in_held(B_L1);
         if (fabsf(x) > .05f) { yaw += clampf(x, -1, 1) * 2 * dt; moved = 1; spin_at = -100; }
-        if (p[B_A]) { if (kept) take_it(); else keeping = moved = 1; }
+        if (p[B_A]) { if (!kept) keeping = moved = 1; }
         else if (p[B_B]) { if (kept) { clear_all(); way = cam_way; show_way(way); read_table(); go(TABLE); } else { remove(NEW_STL); new_object(); } }
         else if (p[B_X] && !kept) discard();
         break; }
-    case TAKE:
-        if (p[B_A] || p[B_B]) { send_stop(); clear_all(); way = cam_way; show_way(way); have_live = 0; go(from_table ? TABLE : CAM); }
+    case SEND:
+        if (p[B_A] || p[B_B]) { send_stop(); go(TABLE); }
         break;
     case TABLE:
         if (T - drop_at < 4) {                           /* really? */
             if (p[B_X]) { store_drop(ids[sel]); nlog("object %d deleted", ids[sel]); read_table(); drop_at = -100; }
-            else if (p[B_A] || p[B_B]) drop_at = -100;
-            if (p[B_X] || p[B_A] || p[B_B]) break;
+            else if (p[B_A] || p[B_B] || p[B_Y]) drop_at = -100;
+            if (p[B_X] || p[B_A] || p[B_B] || p[B_Y]) break;
         }
         if (p[B_R1] && sel / PAGE < (nids - 1) / PAGE) { sel = (sel / PAGE + 1) * PAGE; drop_at = -100; }
         if (p[B_L1] && sel >= PAGE) { sel = (sel / PAGE - 1) * PAGE; drop_at = -100; }
@@ -334,6 +313,7 @@ static void buttons(float dt)
         if (p[B_UP] && sel >= COLS) { sel -= COLS; drop_at = -100; }
         if (p[B_B]) { have_live = 0; go(CAM); }
         else if (p[B_A] && nids) { open_id = ids[sel]; if (begin(J_OPEN)) go(WAIT); }
+        else if (p[B_Y] && nids) { if (send_start()) go(SEND); else say("The page couldn't start"); }          /* (without Wi-Fi it waits for it) */
         else if (p[B_X] && nids) drop_at = T;
         break;
     case WAIT:
@@ -341,7 +321,10 @@ static void buttons(float dt)
         if (job == J_OPEN) {
             join();
             if (failed) { clear_all(); go(TABLE); say("This one can't be opened"); }
-            else { way = open_way; kept = open_id; from_table = 1; yaw = .5f; spin_at = -100; go(OBJ); }
+            else { way = open_way; kept = open_id; yaw = .5f; spin_at = -100;
+                static uint32_t big[BIG_W * BIG_H];       /* kept before 0.3.0: now it gets its larger picture too */
+                if (!store_big(kept, big)) { show_thumb(big, BIG_W, BIG_H, TABLE_BG); store_put_big(kept, big); }
+                go(OBJ); }
         } else discard();
         break;
     }
@@ -366,7 +349,7 @@ static void draw(void)
         bar(way == PIECES ? RGB(0x8fd6f7) : SKIN[way].ground, NULL, "Stop");
         break;
     case OBJ: draw_object(); break;
-    case TAKE: draw_take(); break;
+    case SEND: draw_send(); break;
     case TABLE: draw_table(); break;
     case WAIT:
         if (job == J_OPEN) { draw_table(); strip(TABLE_BG); centre(SW / 2, SH - BAR / 2 - g_text_h(F(MID)) / 2, F(MID), SKIN[way].ink, "One moment"); }

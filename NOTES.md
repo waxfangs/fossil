@@ -4,7 +4,8 @@ A TrimUI Brick Pro app: a photo becomes a printable abstract object. What it doe
 
 ## What the owner wants
 - Abstract, dreamy, weird, and very easy to use. No moons, owls, demons, ghosts, dice, dark or fog, and no personality added: plain words on screen.
-- For an art show: visitors make their own object, and the finished ones stand on a table.
+- For now the owner is the only one using it, building a collection of sculptures: keeping must be quick, and the laptop collects them in one go. Later an art show: visitors make their own object, and the finished ones stand on a table.
+- Everything already kept must keep working in every new version.
 - Few supports, easy to reach, none trapped. No blobs, vases, scraggly towers or things full of little holes.
 - The three ways (LIFT, SLICE, PIECES) are loved as they look. Left and right choose; no menu.
 
@@ -16,25 +17,32 @@ A TrimUI Brick Pro app: a photo becomes a printable abstract object. What it doe
 | solid.c | dots (0.5 mm), carving, legs, the judge, colours, the mesh. `carve` turns ceilings into vaults, `judge` counts supports, `v->good` is the pass mark |
 | look.c | live drawing: light and shade are baked once for 24 places of the sun, then it's only triangles |
 | show.c | the three ways, moment by moment |
-| store.c | kept objects: STL/ to print, things/ to show them again |
+| store.c | kept objects: STL/ to print, things/ to show them again, collected.txt: which ones a computer already has |
+| send.c | the laptop's page: catalogue, one file, new.zip, all.zip. Only while the Send screen is open |
 | main.c | screens, buttons, the worker thread |
-| cam, video, input, gfx, sound, send, qr, log, mesh | from SCANNER (and Raster, DROP before it) |
+| cam, video, input, gfx, sound, qr, log, mesh | from SCANNER (and Raster, DROP before it) |
 
 ## Good to know
 - Layers are 208-bit rows, so growing and comparing them costs almost nothing. The big static buffers in solid.c belong to the one worker thread; the ones in look.c and show.c to the screen's.
 - `READY`/`IS` in main.c: flags between the threads need a barrier on ARM.
 - While the worker has no object yet, the screen must not touch `body`.
+- An object counts as collected only when the other side has received every byte and hung up (`landed` in send.c). A broken-off zip leaves all of it new.
+- A number in collected.txt is never given to another object, or the laptop would get two different files of one name.
+- `Thing` and `Head` are written to the card as they are in memory: changing them breaks everything kept. New facts go in a new file (like big.raw, which older objects get when they're looked at).
+- The zip is made while it's sent, sizes known beforehand, not squeezed; past 4 GB it uses the long fields.
 - A still object is drawn 8 times, a fraction of a dot apart, and averaged: smooth edges for free. After that nothing is drawn at all.
 
 ## Testing without the hardware
 - `make many && ./many - 40 photos/*.ppm`: are they all printable? 560 of 560 were (14 photos, also black, white and noise), 358 without supports.
 - `make NOSDL=1 pretend && python3 test/app.py <photos> <folder>`: the whole app with picture files and a list of buttons, screens as pictures. SLOW=1.6 for slow computers.
+- `sh test/sendtest.sh`: the page and the zips with curl; HUGE=1 also more than 4 GB.
 - `make reel`: the three ways at every moment.
 
 - `ONLY=wild WILD=470 SEED=2 python3 test/app.py ...`: random buttons for minutes. Build with TESTFLAGS="-fsanitize=address,undefined" for it; it found a read past the shadow map that nothing else did.
 - `-ffast-math` may round the same sum differently in a test and right after it. So limit the whole number used as an index, not the float.
 
 ## Where it stands
+0.3.0: keeping goes straight back to the camera; the table has Send, one code and address for everything; the page is a catalogue with "Get the new ones". Tried with objects kept by 0.2.0. Not yet on a real Brick Pro.
 0.2.0: tidied up. Buttons wait a moment on a new screen (`calm`), so eager hands don't skip the code; "Keeping it" shows before the card is written; Done goes back to the table if you came from there; stopping also stops light and shade; a chime when the object is ready; old logs are kept.
 0.1.0: the first whole one. Never yet run on a real Brick Pro, never sliced or printed. First things to look at in fossil-log.txt there:
 "a shape", "its light and shade", "the file" (how long each takes; guess: 10, 4 and 3 s) and "screen: ... ms of work each" (guess: 30 to 50 ms).

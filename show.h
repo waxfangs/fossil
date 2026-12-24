@@ -17,7 +17,6 @@ float show_yaw(double t);                          /* how far round it has turne
 void show_make(double t, float part);               /* the file is being made: 0..1 */
 void show_view(float yaw, float small, int fresh);  /* the object. small: 0 big, 1 moved aside for the code. fresh: 0 if nothing moved, then it gets finer */
 int  show_sharp(void);                              /* 1: it can't get any finer, no need to draw again */
-void show_letters(int qr_n, const uint8_t *qr);     /* SLICE's last screen: all slices, and the code */
 void show_card(int qr_n, const uint8_t *qr, int x, int y, int size, uint32_t dark, uint32_t light);
 void show_thumb(uint32_t *out, int w, int h, uint32_t ground);
 void show_live(const uint32_t *argb);               /* the camera's picture as this way shows it */

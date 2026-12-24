@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
-"""The whole app with picture files for a camera and a list of buttons: all three ways, keeping, the table, the phone's page, stopping halfway.
+"""The whole app with picture files for a camera and a list of buttons: all three ways, keeping, the table, the laptop's page, stopping halfway.
    test/app.py <folder with .ppm photos, 1024 x 768> <folder to work in>      Needs ./pretend (make pretend)."""
-import glob, os, re, shutil, struct, subprocess, sys, threading, time, urllib.request
+import glob, io, os, re, shutil, struct, subprocess, sys, threading, time, urllib.request, zipfile
 src, out = os.path.abspath(sys.argv[1]), os.path.abspath(sys.argv[2])
 app = os.path.abspath(os.path.join(os.path.dirname(__file__), '..', 'pretend'))
 shutil.rmtree(out, ignore_errors=True); os.makedirs(out + '/shots')
@@ -34,31 +34,36 @@ def everything():
     check('no object was made', not glob.glob(out + '/things/*'))
 
     got = []
-    def visitor(at, name, start):
+    def laptop(at, start):
         ask = urllib.request.build_opener(urllib.request.ProxyHandler({})).open
         time.sleep(max(0, start + at - time.time()))
         for _ in range(12):
             try:
                 u = 'http://127.0.0.1:8080/' + open(out + '/send-code.txt').read().strip() + '/'
-                got.append((name, name.encode() in ask(u, timeout=5).read(), ask(u + name + '.stl', timeout=30).read(), ask(u + name + '.bmp', timeout=5).read())); return
+                page = ask(u, timeout=5).read(); pics = [ask(u + n, timeout=5).read(2) for n in ('object-001.bmp', 'photo-001.bmp')]
+                got.append((page, pics, zipfile.ZipFile(io.BytesIO(ask(u + 'new.zip', timeout=60).read())))); return
             except OSError: time.sleep(.5)
-    # each way once, kept, and fetched by a phone
-    r = Run('three'); r.see(P[0]); r.wait(1.5); start = time.time(); at = []
+    # each way once, kept, straight back to the camera, then all fetched by a laptop
+    r = Run('three'); r.see(P[0]); r.wait(1.5); start = time.time()
     for i, w in enumerate(('lift', 'slice', 'pieces')):
         r.see(P[i % len(P)]); r.wait(1); r.shot(w + '-1-camera'); r.press(A, 0)
         for k, d in enumerate((.35, .6, 1.2, 1.6, 1.2, .8, .6, .6)): r.wait(d * S); r.shot(f'{w}-2-form{k}')
         r.wait(1.5 * S)
         for k in range(4): r.wait(1.3 * S); r.shot(f'{w}-3-make{k}')
         r.wait(9 * S); r.shot(w + '-4-object'); r.stick(.8); r.wait(.8); r.stick(0); r.wait(1); r.shot(w + '-5-turned')
-        r.press(A); r.wait(1.6); at.append(r.t); r.wait(3); r.shot(w + '-6-take'); r.press(A); r.wait(.6); r.press(RIGHT)
-    r.press(Y); r.shot('table'); r.press(RIGHT); r.shot('table-2'); r.press(A); r.wait(3 * S); r.shot('opened'); r.press(A); r.wait(1.5); r.shot('opened-take'); r.press(A); r.wait(.5)
-    r.press(Y); r.press(X); r.shot('delete'); r.press(X); r.shot('deleted'); r.press(B)
-    for i, t in enumerate(at): threading.Thread(target=visitor, args=(t, f'object-{i + 1:03d}', time.time()), daemon=True).start()
+        r.press(A); r.wait(1.6); r.shot(w + '-6-camera-again'); r.press(RIGHT)
+    r.press(Y); r.shot('table'); r.press(RIGHT); r.shot('table-2'); r.press(A); r.wait(3 * S); r.shot('opened'); r.press(B); r.wait(.5)
+    r.press(Y); at = r.t; r.wait(1); r.shot('send'); r.wait(8); r.shot('sent'); r.press(B, 1)
+    r.press(X); r.shot('delete'); r.press(X); r.shot('deleted'); r.press(B)
+    threading.Thread(target=laptop, args=(at, time.time()), daemon=True).start()
     log = r.go()
     check('three objects were made', len(re.findall(r'^object \d+: ', log, re.M)) == 3)
     check('their files are whole', stl(out + '/STL/object-001.stl') > 1000 and stl(out + '/STL/object-003.stl') > 1000)
     check('no surface was open', 'open edges' not in log)
-    check('all three got to the phone, with a picture', len(got) == 3 and all(g[1] and len(g[2]) > 50000 and g[3][:2] == b'BM' for g in got))
+    check('keeping goes straight back to the camera', len(re.findall(r'^object \d+: .*\n-> camera', log, re.M)) == 3)
+    check('all three got to the laptop in one zip', len(got) == 1 and got[0][2].testzip() is None and got[0][2].namelist() == [f'object-{i:03d}.stl' for i in (1, 2, 3)])
+    check('the page shows them, with their photos', len(got) == 1 and got[0][0].count(b'<article>') == 3 and got[0][1] == [b'BM', b'BM'])
+    check('they count as collected', open(out + '/collected.txt').read().split() == ['1', '2', '3'])
     check('one could be opened again', re.search(r'^object \d+ opened', log, re.M) is not None)
     check('one was deleted', len(glob.glob(out + '/things/*')) == 2 and len(glob.glob(out + '/STL/object-*')) == 2)
     check('it remembers the way', open(out + '/settings.txt').read().strip() == 'way = 0')
@@ -71,7 +76,7 @@ def everything():
     log = r.go()
     check('stopping left nothing behind', not os.path.exists(out + '/STL/new.part') and len(glob.glob(out + '/STL/*')) == 2)
     check('it came back to the camera every time', log.count('-> camera') >= 7 and 'closed' in log)
-    # eager hands: A again and again. It's kept once, and the code stays on the screen
+    # eager hands: A again and again. Every object is kept once
     n0 = len(glob.glob(out + '/things/*'))
     r = Run('eager'); r.see(P[0]); r.wait(1.2); r.press(A, 0)
     for _ in range(int(17 * S / .25)): r.press(A, .25)
@@ -82,8 +87,8 @@ def everything():
     one = sorted(glob.glob(out + '/things/*'))[0]
     for i in range(101, 173): shutil.copytree(one, f'{out}/things/{i}')
     r = Run('many'); r.see(P[0]); r.wait(1); r.press(Y, .8); r.shot('page-1'); r.press(R1); r.shot('page-2'); r.stick(1); r.wait(2); r.stick(0); r.wait(.3); r.shot('held')
-    r.press(X); r.press(B); r.shot('left-alone'); r.press(A, 3 * S); r.press(A, 2.5); r.shot('take'); r.press(A, 1); r.shot('back-on-the-table'); r.press(B, 1)
-    log = r.go(); check('done goes back to the table', re.search(r'-> take.*?-> table.*?-> camera', log, re.S) is not None)
+    r.press(X); r.press(B); r.shot('left-alone'); r.press(A, 3 * S); r.press(B, 1); r.shot('back-on-the-table'); r.press(Y, 2.5); r.shot('send-many'); r.press(B, 1); r.press(B, 1)
+    log = r.go(); check('done goes back to the table', re.search(r'-> send.*?-> table.*?-> camera', log, re.S) is not None)
     check('changing your mind deletes nothing', len(glob.glob(out + '/things/*')) >= 72 and 'deleted' not in log)
 
 if ONLY != 'wild': everything()
@@ -101,5 +106,5 @@ while r.t < min(end, W) and acts < 3500:
     else: r.press(random.choice((A, A, A, A, B, B, X, Y, LEFT, RIGHT, UP, DOWN, L1, R1, START)), random.choice((.03, .1, .3, 1, 2.5)))
 r.stick(0); r.go(); log = open(out + '/log-wild.txt').read()
 ids = {os.path.basename(d) for d in glob.glob(out + '/things/*') if len(os.path.basename(d)) == 3 and int(os.path.basename(d)) < 100 or int(os.path.basename(d)) > 172}
-check(f'wild hands: {acts} doings, {log.count("a shape")} shapes, nothing half made', all(stl(f'{out}/STL/object-{i}.stl') > 1000 and len(glob.glob(f'{out}/things/{i}/*')) == 3 for i in ids) and not os.path.exists(out + '/STL/new.part') and "couldn't" not in log)
+check(f'wild hands: {acts} doings, {log.count("a shape")} shapes, nothing half made', all(stl(f'{out}/STL/object-{i}.stl') > 1000 and all(os.path.exists(f'{out}/things/{i}/{n}') for n in ('thing', 'photo.raw', 'thumb.raw', 'big.raw')) for i in ids) and not os.path.exists(out + '/STL/new.part') and "couldn't" not in log)
 sys.exit(bad > 0)

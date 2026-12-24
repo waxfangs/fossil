@@ -1,4 +1,4 @@
-/* FOSSIL - hands the STLs over (see send.h). One small thread per connection, nothing kept open. */
+/* FOSSIL - the catalogue, and the STLs (see send.h). One small thread per connection, nothing kept open. */
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -16,6 +16,9 @@
 #include <netinet/in.h>
 #include <arpa/inet.h>
 #include <net/if.h>
+#include <sys/ioctl.h>
+#include <linux/sockios.h>
+#include <time.h>
 #include <ifaddrs.h>
 #include "send.h"
 #include "log.h"
@@ -23,10 +26,9 @@
 
 #define MAX_CONN 32                        /* a phone opens six at a time for the pictures */
 #define CHUNK (64 * 1024)
-#define MOST 2000
 
-static char code[6], about[120];
-static int lfd = -1, port, first, running;
+static char code[6];
+static int lfd = -1, port, running;
 static volatile int quit;
 static pthread_t listener;
 static pthread_mutex_t mu = PTHREAD_MUTEX_INITIALIZER;
@@ -55,87 +57,222 @@ static void say_no(int fd, int status, const char *s) { reply(fd, status, s, str
 
 static void file_of(int id, char *o, int n) { snprintf(o, (size_t)n, "STL/object-%03d.stl", id); }
 
-static int newest(const void *a, const void *b) { return *(const int *)b - *(const int *)a; }
+/* ---------- what there is ---------- */
+
+typedef struct { int id, fresh; long long size; } One;      /* fresh: not collected yet. size 0: its file isn't on the card any more */
+static int newest(const void *a, const void *b) { return ((const One *)b)->id - ((const One *)a)->id; }
+static int everything(One *o)                               /* MOST of them, newest first */
+{
+    int n = 0, id[MOST], at, k; char p[64]; struct stat sb; uint8_t got[MOST_ID];
+    store_collected(got);
+    DIR *d = opendir("STL"); struct dirent *e;
+    while (d && (e = readdir(d)) && n < MOST) {
+        at = 0;
+        if (sscanf(e->d_name, "object-%d.stl%n", &k, &at) != 1 || !at || e->d_name[at] || k <= 0) continue;
+        file_of(k, p, sizeof(p));
+        if (stat(p, &sb) == 0 && sb.st_size > 0) o[n++] = (One){ k, k >= MOST_ID || !got[k], sb.st_size };
+    }
+    if (d) closedir(d);
+    int files = n, m = store_list(id, MOST);
+    for (int i = 0; i < m && n < MOST; i++) {
+        int have = 0;
+        for (int j = 0; j < files && !have; j++) have = o[j].id == id[i];
+        if (!have) o[n++] = (One){ id[i], 0, 0 };
+    }
+    qsort(o, (size_t)n, sizeof(One), newest);
+    return n;
+}
+static void recount(void)
+{
+    One o[MOST]; int n = everything(o), f = 0;
+    for (int i = 0; i < n; i++) f += o[i].fresh;
+    pthread_mutex_lock(&mu); st.all = n; st.fresh = f; pthread_mutex_unlock(&mu);
+}
+
+/* ---------- the page ---------- */
 
 static const char HEAD[] =
-"<!doctype html><html lang=en><head><meta charset=utf-8><meta name=viewport content='width=device-width,initial-scale=1'><title>Your object</title><style>"
-"body{margin:0;background:#e9eef2;color:#0b1b26;font:18px/1.45 system-ui,sans-serif}main{max-width:760px;margin:0 auto;padding:28px 20px 60px}"
-"h1{font-size:34px;line-height:1.1;margin:0 0 18px}h2{font-size:20px;margin:48px 0 14px}a{color:inherit;text-decoration:none}a:focus-visible{outline:3px solid #0b1b26;outline-offset:3px}"
-".me{display:flex;flex-wrap:wrap;gap:22px;align-items:center}.me img{width:230px;height:266px;border-radius:14px;image-rendering:auto}.go{display:inline-block;background:#0b1b26;color:#fff;font-weight:700;border-radius:12px;padding:18px 26px;font-size:20px}"
-".all{display:grid;grid-template-columns:repeat(auto-fill,minmax(112px,1fr));gap:12px}.all a{text-align:center;font-size:15px}.all img{display:block;width:100%;height:auto;border-radius:10px;margin-bottom:4px}p{margin:10px 0}</style></head><body><main>";
+"<!doctype html><html lang=en><head><meta charset=utf-8><meta name=viewport content='width=device-width,initial-scale=1'><title>FOSSIL</title><style>"
+"*{box-sizing:border-box}body{margin:0;background:#e9eef2;color:#0b1b26;font:17px/1.45 system-ui,sans-serif}main{max-width:1240px;margin:0 auto;padding:0 24px 64px}"
+"header{position:sticky;top:0;background:#e9eef2;display:flex;flex-wrap:wrap;gap:12px 28px;align-items:center;justify-content:space-between;padding:22px 0 18px;z-index:1}"
+"h1{font-size:34px;line-height:1.1;margin:0}h2{font-size:24px;line-height:1.2;margin:0}p{margin:0}a{color:inherit}a:focus-visible{outline:3px solid #0b1b26;outline-offset:3px}"
+".get{display:flex;flex-wrap:wrap;gap:8px 18px;align-items:center}.go{display:inline-block;background:#0b1b26;color:#fff;font-weight:700;text-decoration:none;border-radius:12px;padding:14px 24px;font-size:19px}"
+".all{display:grid;grid-template-columns:repeat(auto-fill,minmax(min(100%,500px),1fr));gap:20px}"
+"article{background:#fff;border-radius:16px;overflow:hidden}.two{display:grid;grid-template-columns:248fr 384fr;aspect-ratio:632/288;background:#f3f3ef}.two img{display:block;width:100%;height:100%;object-fit:cover;min-height:0}"
+".say{display:flex;gap:4px 16px;flex-wrap:wrap;justify-content:space-between;align-items:end;padding:14px 18px 16px}mark{background:#ffd43b;color:#17130f;font-size:14px;font-weight:700;border-radius:6px;padding:3px 8px;margin-left:10px;vertical-align:4px}"
+"</style></head><body><main>";
 
 static void page(int fd)
 {
-    int id[MOST], n = 0;
-    size_t cap = sizeof(HEAD) + 2000 + MOST * 200, k = 0;
-    char *o = malloc(cap), p[64];
-    struct stat sb;
-    if (!o) return;
-    DIR *d = opendir("STL");
-    struct dirent *e;
-    while (d && (e = readdir(d)) && n < MOST) { int i, at = 0; if (sscanf(e->d_name, "object-%d.stl%n", &i, &at) == 1 && at && !e->d_name[at] && i > 0) id[n++] = i; }
-    if (d) closedir(d);
-    qsort(id, n, sizeof(int), newest);
-#define ADD(...) do { if (k < cap) k += (size_t)snprintf(o + k, cap - k, __VA_ARGS__); } while (0)
-    ADD("%s", HEAD);
-    file_of(first, p, sizeof(p));
-    if (stat(p, &sb) == 0) ADD("<h1>Object %d</h1><div class=me><img src='object-%03d.bmp' alt='Object %d'><div><p>%s</p><p>Print it in mm, just as it is.</p><a class=go href='object-%03d.stl'>Get the file</a><p>STL, %.0f MB</p></div></div>", first, first, first, about, first, sb.st_size / 1e6);
-    int others = 0;
+    One o[MOST]; int n = everything(o), fresh = 0, files = 0; double mb = 0;
+    size_t cap = sizeof(HEAD) + 3000 + (size_t)n * 800, k = 0;
+    char *b = malloc(cap), s[80];
+    if (!b) return;
+    for (int i = 0; i < n; i++) { files += o[i].size > 0; if (o[i].fresh) { fresh++; mb += o[i].size / 1e6; } }
+#define ADD(...) do { if (k < cap) k += (size_t)snprintf(b + k, cap - k, __VA_ARGS__); } while (0)
+    ADD("%s<header><h1>%d object%s</h1><div class=get>", HEAD, n, n == 1 ? "" : "s");
+    if (fresh) ADD("<p>%d new, %.0f MB, in one zip</p><a class=go href=new.zip>Get the new ones</a>", fresh, mb < 1 ? 1 : mb);
+    else if (files) ADD("<p>You have them all. <a href=all.zip>Get all of them again</a></p>");
+    ADD("</div></header><div class=all>");
     for (int i = 0; i < n; i++) {
-        if (id[i] == first) continue;
-        if (!others++) ADD("<h2>All the others</h2><div class=all>");
-        ADD("<a href='object-%03d.stl'><img loading=lazy width=128 height=148 src='object-%03d.bmp' alt=''>%d</a>", id[i], id[i], id[i]);
+        Thing t; int id = o[i].id, know = store_about(id, &t);
+        ADD("<article><div class=two><img loading=lazy src='object-%03d.bmp' alt='Object %d'><img loading=lazy src='photo-%03d.bmp' alt='The photo it came from'></div><div class=say><div><h2>Object %d%s</h2>", id, id, id, id, o[i].fresh ? "<mark>New</mark>" : "");
+        if (know) { supports_say(&t, s, sizeof(s)); ADD("<p>%.1f cm tall. %s.</p>", t.top / 10, s); }
+        ADD("</div>");
+        if (o[i].size) ADD("<a href='object-%03d.stl'>Get only this one</a>", id); else ADD("<p>Its file isn't on the card any more</p>");
+        ADD("</div></article>");
     }
-    if (others) ADD("</div>");
-    ADD("</main></body></html>");
-    reply(fd, 200, o, k < cap ? k : cap - 1);
-    free(o);
+    ADD("</div>%s", n ? "<p style='margin-top:28px'>Print them in mm, just as they are.</p>" : "<p>Objects you keep on the Brick are shown here.</p>");
+    /* it notices by itself when something was collected or kept, also after the Brick's screen was closed and opened again */
+    ADD("<script>setInterval(function(){if(!document.hidden)fetch('state',{cache:'no-store'}).then(function(r){return r.ok?r.text():''}).then(function(t){if(t&&t!='%d %d')location.reload()}).catch(function(){})},3000)</script></main></body></html>", n, fresh);
+    reply(fd, 200, b, k < cap ? k : cap - 1);
+    free(b);
+}
+static void state(int fd)
+{
+    One o[MOST]; int n = everything(o), f = 0; char b[40];
+    for (int i = 0; i < n; i++) f += o[i].fresh;
+    snprintf(b, sizeof(b), "%d %d", n, f); say_no(fd, 200, b);
 }
 
-/* the object's small picture, as the plainest kind of picture file there is */
+/* pictures, as the plainest kind of picture file there is. d has 54 free bytes in front */
+static void bmp(int fd, uint8_t *d, int w, int h, int bits)
+{
+    char s[200]; uint32_t n = (uint32_t)(w * h * bits / 8), v[13] = { n + 54, 0, 54, 40, (uint32_t)w, (uint32_t)-h, 1 | (uint32_t)bits << 16, 0, n, 2835, 2835, 0, 0 };
+    d[0] = 'B'; d[1] = 'M'; memcpy(d + 2, v, 52);
+    int k = snprintf(s, sizeof(s), "HTTP/1.1 200 OK\r\nContent-Type: image/bmp\r\nContent-Length: %u\r\nCache-Control: no-store\r\nConnection: close\r\n\r\n", n + 54);
+    if (put(fd, s, (size_t)k)) put(fd, d, n + 54);
+}
 static void picture(int fd, int id)
 {
-    enum { W = THUMB_W, H = THUMB_H, N = W * H * 4 };
-    char p[64], h[200]; uint8_t *b = calloc(1, N + 54);
-    snprintf(p, sizeof(p), "things/%03d/thumb.raw", id);
-    FILE *f = b ? fopen(p, "rb") : NULL;
-    int ok = f && fread(b + 54, 1, N, f) == N;
-    if (f) fclose(f);
-    if (!ok) { free(b); say_no(fd, 404, "No picture."); return; }
-    uint32_t v[13] = { N + 54, 0, 54, 40, W, (uint32_t)-H, 1 | 32 << 16, 0, N, 2835, 2835, 0, 0 };
-    b[0] = 'B'; b[1] = 'M'; memcpy(b + 2, v, 52);
-    int k = snprintf(h, sizeof(h), "HTTP/1.1 200 OK\r\nContent-Type: image/bmp\r\nContent-Length: %d\r\nCache-Control: no-store\r\nConnection: close\r\n\r\n", N + 54);
-    if (put(fd, h, (size_t)k)) put(fd, b, N + 54);
+    uint32_t *a = malloc(BIG_W * BIG_H * 4 + 56);          /* (two bytes in, so the dots are where a uint32_t may be) */
+    int big = a && store_big(id, a + 14);
+    if (big || (a && store_thumb(id, a + 14))) bmp(fd, (uint8_t *)a + 2, big ? BIG_W : THUMB_W, big ? BIG_H : THUMB_H, 32);
+    else say_no(fd, 404, "No picture.");
+    free(a);
+}
+static void photo(int fd, int id)
+{
+    uint8_t *b = malloc(PHOTO_W * PHOTO_H * 3 + 54);
+    if (b && store_photo(id, b + 54)) {
+        for (uint8_t *p = b + 54, *e = p + PHOTO_W * PHOTO_H * 3; p < e; p += 3) { uint8_t r = p[0]; p[0] = p[2]; p[2] = r; }
+        bmp(fd, b, PHOTO_W, PHOTO_H, 24);
+    } else say_no(fd, 404, "No picture.");
     free(b);
 }
 
+/* ---------- the files ---------- */
+
+/* 1: everything sent has really arrived. Only then it counts as collected */
+static int landed(int fd)
+{
+    char b[64]; int left = 1;
+    shutdown(fd, SHUT_WR);
+    for (;;) {                                               /* until the other side hangs up; SO_RCVTIMEO is the longest it waits */
+        ssize_t r = recv(fd, b, sizeof(b), 0);
+        if (r > 0 || (r < 0 && errno == EINTR)) continue;
+        if (r < 0 && errno != EAGAIN && errno != EWOULDBLOCK) return 0;
+        break;
+    }
+    return !quit && ioctl(fd, SIOCOUTQ, &left) == 0 && left == 0;
+}
+static void busy(double part) { pthread_mutex_lock(&mu); st.busy = 1; st.part = (float)part; pthread_mutex_unlock(&mu); }
+static void done(const int *id, int n, int ok)
+{
+    ok = ok && store_collect(id, n);
+    if (ok) recount();
+    pthread_mutex_lock(&mu); st.busy = 0; if (ok) st.sent += n; pthread_mutex_unlock(&mu);
+    if (n == 1) nlog("object-%03d.stl %s", id[0], ok ? "sent" : "didn't get there whole");
+    else nlog("%d objects %s", n, ok ? "sent" : "didn't get there whole");
+}
+/* a file, straight through. all: how much is sent in total, *sent: how much is */
+static int pour(int fd, int f, long long size, long long all, long long *sent)
+{
+    char *buf = malloc(CHUNK); long long left = size; int ok = buf != NULL;
+    while (ok && left) {
+        ssize_t r = read(f, buf, left < CHUNK ? (size_t)left : CHUNK);
+        if (r < 0 && errno == EINTR) continue;
+        if (r <= 0) { ok = 0; break; }
+        ok = put(fd, buf, (size_t)r); left -= r; *sent += r;
+        busy((double)*sent / (double)all);
+    }
+    free(buf);
+    return ok;
+}
 static void give(int fd, int id)
 {
-    char p[64], h[400];
-    struct stat sb;
+    char p[64], h[400]; struct stat sb; long long sent = 0;
     file_of(id, p, sizeof(p));
     int f = open(p, O_RDONLY | O_CLOEXEC);
     if (f < 0 || fstat(f, &sb)) { if (f >= 0) close(f); say_no(fd, 404, "That object isn't there."); return; }
     int k = snprintf(h, sizeof(h), "HTTP/1.1 200 OK\r\nContent-Type: model/stl\r\nContent-Length: %lld\r\nContent-Disposition: attachment; filename=\"object-%03d.stl\"\r\n"
                      "Cache-Control: no-store\r\nConnection: close\r\n\r\n", (long long)sb.st_size, id);
-    int ok = put(fd, h, (size_t)k);
-    char *buf = malloc(CHUNK);
-    long long sent = 0;
-    while (ok && buf) {
-        ssize_t r = read(f, buf, CHUNK);
-        if (r < 0 && errno == EINTR) continue;
-        if (r <= 0) break;
-        ok = put(fd, buf, (size_t)r);
-        sent += r;
-        pthread_mutex_lock(&mu); st.busy = 1; st.part = (float)((double)sent / (double)sb.st_size); pthread_mutex_unlock(&mu);
+    int ok = put(fd, h, (size_t)k) && pour(fd, f, sb.st_size, sb.st_size, &sent);
+    close(f);
+    done(&id, 1, ok && landed(fd));
+}
+
+/* ---------- the zip: made while it's sent, nothing extra on the card. Not squeezed: that would only slow the Brick down ---------- */
+
+static uint32_t crc_t[256];
+static pthread_once_t crc_once = PTHREAD_ONCE_INIT;
+static void crc_make(void) { for (uint32_t i = 0; i < 256; i++) { uint32_t c = i; for (int k = 0; k < 8; k++) c = c & 1 ? 0xedb88320u ^ c >> 1 : c >> 1; crc_t[i] = c; } }
+static int crc_file(int f, long long size, uint32_t *out)
+{
+    uint8_t *b = malloc(CHUNK); uint32_t c = ~0u; long long n = 0; ssize_t r = 0;
+    while (b && !quit && ((r = read(f, b, CHUNK)) > 0 || (r < 0 && errno == EINTR))) for (ssize_t i = 0; i < r; i++, n++) c = crc_t[(c ^ b[i]) & 255] ^ c >> 8;
+    free(b); *out = ~c;
+    return b && n == size && lseek(f, 0, SEEK_SET) == 0;
+}
+static uint8_t *le(uint8_t *p, int n, uint64_t v) { while (n--) { *p++ = (uint8_t)v; v >>= 8; } return p; }
+enum { LOCAL = 30, ENTRY = 46, Z64 = 12, END64 = 56 + 20, END = 22 };
+#define FULL 0xffffffffLL                                   /* from here on numbers go into the zip's longer fields */
+static void zip(int fd, int only_new)
+{
+    One o[MOST]; int n = everything(o), m = 0, id[MOST]; long long at = 0, dir = 0, all, sent = 0; char h[400], name[40];
+    pthread_once(&crc_once, crc_make);
+    for (int i = n - 1; i >= 0; i--) if (o[i].size && (o[i].fresh || !only_new)) id[m++] = i;      /* oldest first */
+    if (!m) { put(fd, h, (size_t)snprintf(h, sizeof(h), "HTTP/1.1 302 Found\r\nLocation: /%s/\r\nContent-Length: 0\r\nConnection: close\r\n\r\n", code)); return; }
+    for (int i = 0; i < m; i++) {
+        int l = snprintf(name, sizeof(name), "object-%03d.stl", o[id[i]].id);
+        dir += ENTRY + l + (at >= FULL ? Z64 : 0); at += LOCAL + l + o[id[i]].size;
     }
-    free(buf); close(f);
-    ok = ok && sent == sb.st_size;
-    pthread_mutex_lock(&mu);
-    st.busy = 0;
-    if (ok) { st.sent++; snprintf(st.last, sizeof(st.last), "object-%03d.stl", id); }
-    pthread_mutex_unlock(&mu);
-    nlog("object-%03d.stl %s", id, ok ? "sent" : "didn't get there whole");
+    all = at + dir + (at >= FULL ? END64 : 0) + END;
+    if (m == 1) snprintf(name, sizeof(name), "fossil-%03d", o[id[0]].id); else snprintf(name, sizeof(name), "fossil-%03d-to-%03d", o[id[0]].id, o[id[m - 1]].id);
+    int k = snprintf(h, sizeof(h), "HTTP/1.1 200 OK\r\nContent-Type: application/zip\r\nContent-Length: %lld\r\nContent-Disposition: attachment; filename=\"%s.zip\"\r\n"
+                     "Cache-Control: no-store\r\nConnection: close\r\n\r\n", all, name);
+    uint8_t *list = malloc((size_t)dir + END64 + END), *e = list, b[100];
+    int ok = list && put(fd, h, (size_t)k);
+    busy(0); at = 0;
+    for (int i = 0; ok && i < m; i++) {
+        One *x = &o[id[i]]; char p[64]; uint32_t crc = 0; struct stat sb; struct tm tm;
+        int l = snprintf(name, sizeof(name), "object-%03d.stl", x->id), far = at >= FULL;
+        file_of(x->id, p, sizeof(p));
+        int f = open(p, O_RDONLY | O_CLOEXEC);
+        if (f < 0 || fstat(f, &sb) || !crc_file(f, x->size, &crc)) { if (f >= 0) close(f); nlog("%s can't be read", p); ok = 0; break; }
+        uint32_t when = 1 << 21 | 1 << 16;                  /* 1980, if the Brick doesn't know the day */
+        if (localtime_r(&sb.st_mtime, &tm) && tm.tm_year >= 80 && tm.tm_year < 207) when = (uint32_t)(tm.tm_year - 80) << 25 | (uint32_t)(tm.tm_mon + 1) << 21 | (uint32_t)tm.tm_mday << 16 | (uint32_t)tm.tm_hour << 11 | (uint32_t)tm.tm_min << 5 | (uint32_t)tm.tm_sec / 2;
+        uint8_t *q = le(le(le(b, 4, 0x04034b50), 2, 10), 4, 0);
+        q = le(le(le(le(q, 4, when), 4, crc), 4, (uint64_t)x->size), 4, (uint64_t)x->size); q = le(le(q, 2, (uint64_t)l), 2, 0); memcpy(q, name, (size_t)l);
+        e = le(le(le(le(e, 4, 0x02014b50), 2, far ? 45 : 20), 2, far ? 45 : 10), 4, 0);
+        e = le(le(le(le(e, 4, when), 4, crc), 4, (uint64_t)x->size), 4, (uint64_t)x->size); e = le(le(le(e, 2, (uint64_t)l), 2, far ? Z64 : 0), 10, 0);
+        e = le(e, 4, (uint64_t)(far ? FULL : at)); memcpy(e, name, (size_t)l); e += l;
+        if (far) e = le(le(le(e, 2, 1), 2, 8), 8, (uint64_t)at);
+        ok = put(fd, b, (size_t)(LOCAL + l)) && pour(fd, f, x->size, all, &sent);
+        close(f); at += LOCAL + l + x->size;
+    }
+    if (ok) {
+        int far = at >= FULL;
+        if (far) {
+            e = le(le(le(le(e, 4, 0x06064b50), 8, 44), 2, 45), 2, 45); e = le(le(le(le(e, 8, 0), 8, (uint64_t)m), 8, (uint64_t)m), 8, (uint64_t)dir); e = le(e, 8, (uint64_t)at);
+            e = le(le(le(le(e, 4, 0x07064b50), 4, 0), 8, (uint64_t)(at + dir)), 4, 1);
+        }
+        e = le(le(le(le(e, 4, 0x06054b50), 4, 0), 2, (uint64_t)m), 2, (uint64_t)m); e = le(le(le(e, 4, (uint64_t)dir), 4, (uint64_t)(far ? FULL : at)), 2, 0);
+        ok = put(fd, list, (size_t)(e - list)) && landed(fd);
+    }
+    free(list);
+    for (int i = 0; i < m; i++) id[i] = o[id[i]].id;
+    done(id, m, ok);
 }
 
 static void *serve(void *arg)
@@ -162,8 +299,12 @@ static void *serve(void *arg)
             char r[120]; int k = snprintf(r, sizeof(r), "HTTP/1.1 302 Found\r\nLocation: /%s/\r\nContent-Length: 0\r\nConnection: close\r\n\r\n", code);
             put(fd, r, (size_t)k);
         } else if (!what[7]) { pthread_mutex_lock(&mu); st.seen = 1; pthread_mutex_unlock(&mu); page(fd); }
+        else if (!strcmp(what + 7, "state")) state(fd);
+        else if (!strcmp(what + 7, "new.zip")) zip(fd, 1);
+        else if (!strcmp(what + 7, "all.zip")) zip(fd, 0);
         else if (sscanf(what + 7, "object-%d.stl%n", &id, &at) == 1 && at && !what[7 + at] && id > 0) give(fd, id);
         else if (sscanf(what + 7, "object-%d.bmp%n", &id, &at) == 1 && at && !what[7 + at] && id > 0) picture(fd, id);
+        else if (sscanf(what + 7, "photo-%d.bmp%n", &id, &at) == 1 && at && !what[7 + at] && id > 0) photo(fd, id);
         else say_no(fd, 404, "Nothing here.");
     } else if (end) say_no(fd, 404, "Nothing here.");
     pthread_mutex_lock(&mu);
@@ -215,11 +356,10 @@ static void letters(void)
     if ((f = fopen("send-code.txt", "w"))) { fprintf(f, "%s\n", code); fclose(f); }
 }
 
-int send_start(int id, const char *line)
+int send_start(void)
 {
     if (running) return 1;
-    first = id; snprintf(about, sizeof(about), "%s", line);
-    memset(&st, 0, sizeof(st));
+    memset(&st, 0, sizeof(st)); recount();
     for (int i = 0; i < MAX_CONN; i++) fds[i] = -1;
     nconn = 0;
     if (!code[0]) letters();

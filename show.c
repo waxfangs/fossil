@@ -235,14 +235,6 @@ static void make_slice(double t, float part)
     slice_draw(k, 236, 602 - k * GH * hz, sc, .42f, HOT, HOT, 0);
     slice_draw(k, 696, 352, 5.5f, 1, s->ink, s->ink, 0);
 }
-void show_letters(int n, const uint8_t *qr)
-{
-    enum { NX = 9, NY = 6 }; const int cw = 104, x0 = (SW - NX * cw) / 2; const Skin *s = &SKIN[SLICE]; int all = NX * NY - (qr ? 9 : 0), q = 0, layers = (int)(top / GH);
-    g_fill(s->ground);
-    for (int j = 0; j < NY; j++) for (int i = 0; i < NX; i++) { if (qr && i >= 6 && j >= 3) continue; slice_draw(2 + q * (layers - 4) / (all - 1), x0 + (i + .5f) * cw, 34 + (j + .5f) * cw, .98f, 1, s->ink, s->ink, 0); q++; }
-    if (qr) show_card(n, qr, x0 + 6 * cw + 8, 34 + 3 * cw + 8, 3 * cw - 16, s->ink, RGB(0xffffff));
-}
-
 /* ---------- PIECES: the photo comes apart ---------- */
 
 enum { MAXP = 26, SQ = 4 };

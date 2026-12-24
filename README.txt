@@ -14,13 +14,21 @@ USE IT
   When the object is there:
     A  keep it        B  another one from the same photo        X  a new photo
     LEFT, RIGHT or the stick turn it
-  Kept: point a phone or iPad at the code to take the file home. On a computer, type the address into the
-  browser. Both need the same Wi-Fi as the Brick. The page only works while that screen is open.
-  Y            the table: everything you kept. A looks at one, X twice deletes it. L and R turn the page
+  Kept objects go on the table, and you're back at the camera for the next one.
+  Y            the table: everything you kept. A looks at one, Y sends, X twice deletes it. L and R turn the page
   MENU twice   leave
 
+TAKE THEM TO YOUR LAPTOP
+  On the table, press Y (Send) and type the address into the laptop's browser, or point a phone or iPad at the code.
+  Both need the same Wi-Fi as the Brick. The five letters stay the same, so you can bookmark the page; the numbers in
+  front only change if your Wi-Fi gives the Brick another address. The page works while the Send screen is open.
+  The page is your catalogue: every object beside its photo, with its number, height and supports.
+  "Get the new ones" gives one zip with only what you haven't collected yet. If the browser asks, choose Keep.
+  Lost a file? "Get only this one" works any time, and once you have everything there's "Get all of them again".
+  Collected objects stay on the Brick until you delete them there.
+
 PRINTING
-  The files are in Apps/FOSSIL/STL, in mm, 6 to 14 cm tall, standing on their flat side.
+  The files are also in Apps/FOSSIL/STL. They are in mm, 6 to 14 cm tall, standing on their flat side.
   The app checks every object before you see it: it stands by itself, it's one solid piece, nothing is too thin, and it
   needs no supports or only a few. The screen says how many. If it says some, turn on supports in Bambu Studio.
   Another object is made quietly if one isn't good enough.
