@@ -31,9 +31,10 @@ def stl(path):
 
 def body(i):          # its file to print, whether there's a code in it or not
     f = [p for p in (f'{out}/STL/FOSSIL-{i:03d}/FOSSIL-{i:03d}{e}' for e in ('-body.stl', '.stl')) if os.path.exists(p)]; return f[0] if len(f) == 1 else out + '/none'
-def whole(i):         # everything of it, in one folder, under one number
+def whole(i, any_switch=False):         # everything of it, in one folder, under one number (any_switch: made with Code off is whole too)
     d = f'{out}/STL/FOSSIL-{i:03d}/FOSSIL-{i:03d}'; coded = body(i).endswith('-body.stl'); f = sorted(os.path.basename(p) for p in glob.glob(os.path.dirname(d) + '/*'))
     want = sorted(f'FOSSIL-{i:03d}' + e for e in (['-body.stl', '-code.stl'] if coded else ['.stl']) + ['-photo.bmp', '-song.txt'])
+    if any_switch and not coded and f == [f'FOSSIL-{i:03d}-photo.bmp', f'FOSSIL-{i:03d}.stl']: return stl(body(i)) > 1000
     if f != want: return False
     song = open(d + '-song.txt').read()
     return stl(body(i)) > 1000 and (not coded or stl(d + '-code.stl') > 1000) and open(d + '-photo.bmp', 'rb').read(2) == b'BM' and song.startswith(f'fossil-song 1\nnumber {i}\n') and song.endswith('\nend\n')
@@ -54,7 +55,7 @@ def everything():
                 got.append((page, pics, zipfile.ZipFile(io.BytesIO(ask(u + 'new.zip', timeout=60).read())))); return
             except OSError: time.sleep(.5)
     # each way once, kept, straight back to the camera, then all fetched by a laptop
-    r = Run('three'); r.see(P[0]); r.wait(1.5); start = time.time()
+    r = Run('three'); r.see(P[0]); r.wait(1.5); r.press(X); r.shot('code-on'); start = time.time()
     for i, w in enumerate(('lift', 'slice', 'pieces', 'fold', 'melt')):
         r.see(P[i % len(P)]); r.wait(1); r.shot(w + '-1-camera'); r.press(A, 0)
         for k, d in enumerate((.35, .6, 1.2, 1.6, 1.2, .8, .6, .6)): r.wait(d * S); r.shot(f'{w}-2-form{k}')
@@ -80,7 +81,7 @@ def everything():
     check('one could be opened again', re.search(r'^object \d+ opened', log, re.M) is not None)
     check('one could be sent from where it stands', re.search(r'^-> object\n(?!-> table)(.*\n)*?-> send\n-> object\n-> table', log, re.M) is not None)
     check('one was deleted', len(glob.glob(out + '/things/*')) == 4 and len(glob.glob(out + '/STL/FOSSIL-*')) == 4)
-    check('it remembers the way', open(out + '/settings.txt').read().strip() == 'way = 0')
+    check('it remembers the way', open(out + '/settings.txt').read().split() == ['way', '=', '0', 'voice', '=', '1'])
 
     # impatient hands: stopping everywhere, another one, throwing away
     r = Run('hands'); r.see(P[-1]); r.wait(1.2)
@@ -111,11 +112,18 @@ def everything():
     log = r.go(); check('done goes back to the table', re.search(r'-> send.*?-> table.*?-> camera', log, re.S) is not None)
     check('changing your mind deletes nothing', len(glob.glob(out + '/things/*')) >= 72 and 'deleted' not in log)
 
+    # the switch off (X at the camera): just the sculpture, its photo and its number
+    r = Run('off'); r.see(P[0]); r.wait(1.2); r.press(X); r.shot('camera'); r.press(A, 0); r.wait(18 * S); r.shot('object'); r.press(A); r.wait(1.6); log = r.go()
+    d = max(glob.glob(out + '/STL/FOSSIL-*'), key=lambda p: int(p.rsplit('-', 1)[1])); n = os.path.basename(d)
+    check('with the switch off: no code and no song', sorted(os.listdir(d)) == [n + '-photo.bmp', n + '.stl'] and 'has no code, as chosen' in log)
+    check('and it stays off', 'voice' not in open(out + '/settings.txt').read())
+
 if ONLY != 'wild': everything()
 
 # wild hands: any button at any moment (WILD=seconds)
 import random
 W = float(os.environ.get('WILD', 40)); seed = int(os.environ.get('SEED', 1)); random.seed(seed); before = {}
+
 r = Run('wild'); t = 0
 for i in range(int(W / 7) + 1): r.see(random.choice(P)); r.wait(7)
 end, r.t = r.t, 1.2; acts = 0
@@ -126,5 +134,5 @@ while r.t < min(end, W) and acts < 3500:
     else: r.press(random.choice((A, A, A, A, B, B, X, Y, LEFT, RIGHT, UP, DOWN, L1, R1, START)), random.choice((.03, .1, .3, 1, 2.5)))
 r.stick(0); r.go(); log = open(out + '/log-wild.txt').read()
 ids = {os.path.basename(d) for d in glob.glob(out + '/things/*') if len(os.path.basename(d)) == 3 and int(os.path.basename(d)) < 100 or int(os.path.basename(d)) > 172}
-check(f'wild hands: {acts} doings, {log.count("a shape")} shapes, nothing half made', all(whole(int(i)) and all(os.path.exists(f'{out}/things/{i}/{n}') for n in ('thing', 'photo.raw', 'thumb.raw', 'big.raw')) for i in ids) and not os.path.exists(out + '/STL/new.part') and "couldn't" not in log)
+check(f'wild hands: {acts} doings, {log.count("a shape")} shapes, nothing half made', all(whole(int(i), True) and all(os.path.exists(f'{out}/things/{i}/{n}') for n in ('thing', 'photo.raw', 'thumb.raw', 'big.raw')) for i in ids) and not os.path.exists(out + '/STL/new.part') and "couldn't" not in log)
 sys.exit(bad > 0)

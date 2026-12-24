@@ -51,6 +51,7 @@ static pthread_t work_th; static int working, job; static volatile int photo_rea
 static Work work; static Grid grid; static Thing thing; static uint32_t seed; static int open_id, open_way, made_for, coded; static double ready_at, photo_at;
 
 static float part, yaw, spin_from; static double spin_at; static int kept, moved;     /* kept: its number, 0: not yet */
+static int voice, voiced;     /* voice: the switch (X at the camera). voiced: this object has a code or a song */
 static int send_from;                                    /* the object it was opened from, 0: the table */
 static int keeping;                                      /* being saved, the screen says so first */
 static float calm;                                       /* a new screen: buttons wait this long, so eager hands don't skip it */
@@ -111,7 +112,7 @@ static int files(Mesh *m)
 {
     static char song[SONG_MAX]; Mesh in = { 0, 0, NULL, NULL }; char text[20], p[120]; double t1 = now_s();
     made_for = store_next(); snprintf(text, sizeof(text), "FOSSIL-%03d", made_for);
-    coded = code_sink(&grid, text, m, &in);
+    voiced = voice; coded = voiced && code_sink(&grid, text, m, &in);      /* switched off: just the sculpture */
     int open = mesh_check(m), hole = coded ? mesh_check(&in) : 0;
     if (coded && (open || hole)) {                       /* it never should. Then without the code */
         nlog("the code left %d and %d open edges: without it", open, hole);
@@ -120,7 +121,7 @@ static int files(Mesh *m)
         mesh_smooth(m, 2, .3f); open = mesh_check(m);
     }
     if (open) nlog("the surface has %d open edges", open);
-    nlog("%s %s", text, coded ? "is in the base" : "doesn't fit in the base");
+    nlog("%s %s", text, !voiced ? "has no code, as chosen" : coded ? "is in the base" : "doesn't fit in the base");
     file_part = .75f; store_new_clear(); mkdir("STL", 0755); mkdir(NEW_DIR, 0755);
     int ok = 1;
     if (!work.cancel) { store_new(made_for, F_BODY, coded, p, sizeof(p)); ok = mesh_stl(p, m); }
@@ -130,18 +131,20 @@ static int files(Mesh *m)
         uint8_t *rgb = malloc(PHOTO_W * PHOTO_H * 3); double t2 = now_s();
         for (int y = 0; rgb && y < PHOTO_H; y++) for (int x = 0; x < PHOTO_W; x++) { uint32_t c = shot[y * 2 * SW + x * 2]; uint8_t *z = rgb + (y * PHOTO_W + x) * 3; z[0] = c >> 16; z[1] = c >> 8; z[2] = c; }
         store_new(made_for, F_PHOTO, coded, p, sizeof(p)); ok = rgb && store_photo_file(p, rgb); free(rgb);
-        int n = ok ? song_make(&grid, &thing, way, made_for, song, sizeof(song)) : 0;
-        store_new(made_for, F_SONG, coded, p, sizeof(p)); if (n) ok = store_write(p, song, (size_t)n); else if (ok) nlog("no song this time");
-        nlog("the photo and the song: %.1f s", now_s() - t2);
+        if (voiced && ok) {
+            int n = song_make(&grid, &thing, way, made_for, song, sizeof(song));
+            store_new(made_for, F_SONG, coded, p, sizeof(p)); if (n) ok = store_write(p, song, (size_t)n); else nlog("no song this time");
+        }
+        nlog("the photo%s: %.1f s", voiced ? " and the song" : "", now_s() - t2);
     }
     nlog("the files: %d triangles, %.1f s", m->nt, now_s() - t1);
     return ok;
 }
-/* objects from before 0.5.0 get their song when they're looked at */
+/* with the switch on, an object without a song gets one when it's looked at */
 static void old_song(void)
 {
     static char song[SONG_MAX]; char p[100]; int n;
-    if (!store_file(open_id, F_SONG, p, sizeof(p)) && (n = song_make(&grid, &thing, open_way, open_id, song, sizeof(song)))) { store_put_song(open_id, song, n); link_look(); }
+    if (voice && !store_file(open_id, F_SONG, p, sizeof(p)) && (n = song_make(&grid, &thing, open_way, open_id, song, sizeof(song)))) { store_put_song(open_id, song, n); link_look(); }
 }
 
 static int sides_of(const Thing *t) { const char *s = strrchr(t->rules, ','); int n = 0; return s && sscanf(s, ", %d sides", &n) == 1 ? n : 0; }
@@ -151,7 +154,7 @@ static void *run(void *arg)
     if (job == J_OPEN) {
         if (!store_load(open_id, &grid, &thing, &open_way, shot) || !show_photo(open_way, shot, sides_of(&thing)) || !show_object(&grid, &thing)) failed = 1;
         nlog("object %d %s, %.1f s", open_id, failed ? "couldn't be opened" : "opened", now_s() - t0);
-        if (!failed) { coded = store_coded(open_id); old_song(); READY(obj_ready); }
+        if (!failed) { coded = store_coded(open_id); old_song(); { char p[100]; voiced = coded || store_file(open_id, F_SONG, p, sizeof(p)); } READY(obj_ready); }
         READY(ended);
         return NULL;
     }
@@ -243,8 +246,10 @@ static void draw_camera(void)
              ci.drive ? "Choose PC Camera on it" : ci.no_driver ? "The Brick has no driver for this one" : ci.failed ? "It gives no picture. Unplug it and plug it in again" : ci.bad_format ? "This one can't be read" : ci.found ? "One moment" : "It goes into the USB hub");
     }
     bar(SKIN[way].ground, "Take picture", NULL);
-    choice(SW / 2 + 60, WAY[way]);
+    choice(SW / 2 - 48, WAY[way]);
     button(SW - 36 - button_w("Table"), "Y", "Table");
+    const char *v = voice ? "Code on" : "Code off";
+    button(SW - 36 - button_w("Table") - 24 - button_w(v), "X", v);
 }
 static void height(char *b, int n) { snprintf(b, n, "%.1f cm tall", thing.top / 10); }
 static void draw_object(void)
@@ -254,7 +259,7 @@ static void draw_object(void)
     if (!moved && show_sharp()) return;
     show_view(moved); moved = 0;
     if (!eye_flying()) { height(b, sizeof(b)); supports_say(&thing, low, sizeof(low)); head(b, low);
-        if (!coded) g_text(37, 24 + g_text_h(F(BIG)) + 2 + g_text_h(F(LOW)) + 2, F(LOW), SKIN[way].ink, 1, kept ? "No code in its base: use a sticker" : "No room for a code in its base: use a sticker"); }
+        if (voiced && !coded) g_text(37, 24 + g_text_h(F(BIG)) + 2 + g_text_h(F(LOW)) + 2, F(LOW), SKIN[way].ink, 1, kept ? "No code in its base: use a sticker" : "No room for a code in its base: use a sticker"); }
     uint32_t c = way == PIECES ? ROSE : SKIN[way].ground;
     if (keeping) { strip(c); centre(SW / 2, SH - BAR / 2 - g_text_h(F(MID)) / 2, F(MID), SKIN[way].ink, "Keeping it"); }
     else if (eye_flying()) { strip(c); g_text(36, SH - BAR / 2 - g_text_h(F(LOW)) / 2, F(LOW), SKIN[way].ink, 1, "Left stick flies, right stick looks"); button(SW - 36 - button_w("Land"), "B", "Land"); }
@@ -299,7 +304,7 @@ static void keep_it(void)
     sel = 0; link_look();
     clear_all(); way = cam_way; show_way(way); have_live = 0; go(CAM); calm = 1;          /* straight back, but A pressed twice doesn't take a picture */
 }
-static void save_way(void) { FILE *f = fopen("settings.txt", "w"); if (f) { fprintf(f, "way = %d\n", cam_way); fclose(f); } }
+static void save_way(void) { FILE *f = fopen("settings.txt", "w"); if (f) { fprintf(f, "way = %d\n", cam_way); if (voice) fprintf(f, "voice = 1\n"); fclose(f); } }
 
 static void buttons(float dt)
 {
@@ -319,6 +324,7 @@ static void buttons(float dt)
         if (p[B_LEFT] || p[B_L1]) { way = (way + WAYS - 1) % WAYS; }
         if (p[B_RIGHT] || p[B_R1]) { way = (way + 1) % WAYS; }
         if (way != cam_way) { cam_way = way; show_way(way); save_way(); }
+        if (p[B_X]) { voice = !voice; save_way(); }
         if (p[B_Y]) { read_table(); go(TABLE); }
         else if (p[B_A]) { if (have_live && ci.live) { memcpy(shot, live, sizeof(shot)); snd_play(S_CLICK); new_object(); } else say("No picture from the camera yet"); }
         break;
@@ -434,7 +440,7 @@ int main(void)
     nlog("video driver %s, screen %d x %d, %.0f MB free on the card", SDL_GetCurrentVideoDriver(), w, h, store_free_mb());
     in_start();
     snd_start();
-    { FILE *f = fopen("settings.txt", "r"); int k = 0; if (f) { if (fscanf(f, "way = %d", &k) == 1 && k >= 0 && k < WAYS) way = cam_way = k; fclose(f); } }
+    { FILE *f = fopen("settings.txt", "r"); int k = 0; if (f) { if (fscanf(f, "way = %d", &k) == 1 && k >= 0 && k < WAYS) way = cam_way = k; if (fscanf(f, " voice = %d", &k) == 1) voice = k == 1; fclose(f); } }
     show_way(way);
     store_new_clear();
     link_start();

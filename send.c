@@ -141,7 +141,8 @@ static void page(int fd)
         Thing t; int id = o[i].id, know = store_about(id, &t);
         ADD("<article><div class=two><img loading=lazy src='object-%03d.bmp' alt='Object %d'><img loading=lazy src='photo-%03d.bmp' alt='The photo it came from'></div><div class=say><div><h2>FOSSIL-%03d%s</h2>", id, id, id, id, o[i].fresh ? "<mark>New</mark>" : "");
         if (know) { supports_say(&t, s, sizeof(s)); ADD("<p>%.1f cm tall. %s.</p>", t.top / 10, s); }
-        if (!store_coded(id)) ADD("<p>No code in its base. <a href='code-%03d.svg'>Get it for a sticker</a></p>", id);
+        char sp[100];
+        if (!store_coded(id) && store_file(id, F_SONG, sp, sizeof(sp))) ADD("<p>No code in its base. <a href='code-%03d.svg'>Get it for a sticker</a></p>", id);
         ADD("</div>");
         char l[40]; link_of(id, l, sizeof(l));
         if (o[i].size) ADD("<a href='%s'>Get only this one</a>", l); else ADD("<p>Its file isn't on the card any more</p>");

@@ -73,3 +73,4 @@ A TrimUI Brick Pro app: a photo becomes a printable abstract object. What it doe
 0.2.0: tidied up. Buttons wait a moment on a new screen (`calm`), so eager hands don't skip the code; "Keeping it" shows before the card is written; Done goes back to the table if you came from there; stopping also stops light and shade; a chime when the object is ready; old logs are kept.
 0.1.0: the first whole one. Never yet run on a real Brick Pro, never sliced or printed. First things to look at in fossil-log.txt there:
 "a shape", "its light and shade", "the file" (how long each takes; guess: 10, 4 and 3 s) and "screen: ... ms of work each" (guess: 30 to 50 ms).
+The owner then wanted it as a choice: X at the camera switches Code on / Code off (off at first, kept in settings.txt). Off means no code, no song, nothing sent; the number stays.

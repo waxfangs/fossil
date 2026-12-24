@@ -35,8 +35,10 @@ TAKE THEM TO YOUR LAPTOP
 
 EVERY SCULPTURE HAS A NUMBER
   FOSSIL-001, FOSSIL-002 and so on. A number is never given twice, whatever you delete.
-  It's printed into the flat underside as a square code, by itself. Sculptures with a small or open base can't have one
-  (PIECES nearly never, MELT often not): the screen says so, and the laptop's page has the code for a sticker.
+  Press X at the camera for Code on, and it's printed into the flat underside as a square code.
+  With Code off (how it starts) sculptures are saved without a code or a song.
+  Sculptures with a small or open base can't have one (PIECES nearly never, MELT often not):
+  the screen says so, and the laptop's page has the code for a sticker.
   Everything of one sculpture is in its own folder, in the zip and in Apps/FOSSIL/STL:
     FOSSIL-001-body.stl   the sculpture           FOSSIL-001-code.stl   the dark squares that fit into it
     FOSSIL-001-photo.bmp  the photo               FOSSIL-001-song.txt   its song, for the norns
