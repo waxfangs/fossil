@@ -30,7 +30,7 @@ static float flow(const Stream *s, const Photo *F, float X, float Y, float Z)
     int k = 0; while (k < KEYS - 2 && Z > s->z[k + 1]) k++;
     float t = (Z - s->z[k]) / (s->z[k + 1] - s->z[k]); t = t < 0 ? 0 : t > 1 ? 1 : t; t = t * t * (3 - 2 * t);
 #define AT_(f) (s->f[k] + (s->f[k + 1] - s->f[k]) * t)
-    float size = AT_(size), wide = AT_(flat), x = X - AT_(x), y = Y - AT_(y), r = sqrtf(x * x + y * y), end = mx(Z - s->z[KEYS - 1], -Z);
+    float size = AT_(size) * (1 + .75f * expf(-Z / 5)), wide = AT_(flat), x = X - AT_(x), y = Y - AT_(y), r = sqrtf(x * x + y * y), end = mx(Z - s->z[KEYS - 1], -Z);
     if (r > size * wide * 1.5f + 14) return r - size * wide * 1.5f;
     float a = AT_(turn), c = cosf(a), q = sinf(a), p = c * x + q * y, u = p / (size * wide), v = (c * y - q * x) * wide / size;
     float d = (tex(F->tex[s->tex[k]], u, v) * (1 - t) + tex(F->tex[s->tex[k + 1]], u, v) * t) * size / wide;
@@ -45,6 +45,21 @@ static float flow(const Stream *s, const Photo *F, float X, float Y, float Z)
     }
     return mx(d * .8f, end);
 #undef AT_
+}
+static float prim(const float *q, const Photo *F, float X, float Y, float Z);
+/* PIECES: every chunk is the part of its form that lies nearest to its own point, moved and turned a little. Heights count less, so the cracks stand steep and print without help */
+static float shards(const Plan *P, const Photo *F, float X, float Y, float Z)
+{
+    const Broken *B = &P->b; float d = prim(B->form[0].f, F, X, Y, Z) + B->core;      /* what holds them together, deep inside */
+    for (int i = 0; i < B->n; i++) {
+        const Chunk *c = B->c + i; float a = X - c->s[0] - c->off[0], b = Y - c->s[1] - c->off[1], e = Z - c->s[2] - c->off[2], p[3]; const float *m = c->m;
+        for (int k = 0; k < 3; k++) p[k] = m[k] * a + m[3 + k] * b + m[6 + k] * e + c->s[k];
+        float q = prim(B->form[c->form].f, F, p[0], p[1], p[2]); if (q > 12) { d = mn(d, q); continue; }
+        for (int j = 0; j < B->n; j++) if (j != i) { const float *s = B->c[j].s, W = .42f; float n[3] = { s[0] - c->s[0], s[1] - c->s[1], (s[2] - c->s[2]) * W }, l = sqrtf(n[0] * n[0] + n[1] * n[1] + n[2] * n[2]) + 1e-3f;
+            q = mx(q, ((p[0] - (s[0] + c->s[0]) / 2) * n[0] + (p[1] - (s[1] + c->s[1]) / 2) * n[1] + (p[2] - (s[2] + c->s[2]) / 2) * W * n[2]) / l + B->gap); }
+        d = mn(d, q);
+    }
+    return mx(d, -Z);
 }
 static float flows(const Plan *P, const Photo *F, float X, float Y, float Z)
 {
@@ -69,10 +84,10 @@ static float prim(const float *q, const Photo *F, float X, float Y, float Z)
     case STAIR: { float s = a[2] * (floorf(x / a[1]) + 1), d = mx(z - s, (x * a[2] / a[1] - a[3] - z) * .7f); d = mx(d, mx(-x, x - a[1] * a[4])); d = mx(d, -z); return mx(d * .8f, fabsf(y) - a[0]); }
     case GEAR: { float d = fabsf(z) - a[3], r = sqrtf(x * x + y * y); if (d > 9 || r > a[1] + a[2] + 12) return mx(d, r - a[1] - a[2]); float t = atan2f(y, x) * a[0] / 6.2831853f; t -= floorf(t); return mx(r - a[1] - (t > .25f && t < .75f ? a[2] : 0), d); }
     case HILL: {                                         /* the picture as a landscape: radius, height, how steep, terraces (0: none), how much the middle rises */
-        float r = sqrtf(x * x + y * y) / a[0]; if (r > 1.6f) return (r - 1) * a[0];
-        float g = mn(1, mx(0, tex(F->hill, x / a[0] * .92f, y / a[0] * .92f))); g = powf(g, a[2]) * (1 - a[4] * r * r); if (g < 0) g = 0;
+        int sq = a[4] < 0; float r = sqrtf(x * x + y * y) / a[0], ed = sq ? mx(fabsf(x), fabsf(y)) / a[0] : r; if (ed > 1.6f) return (ed - 1) * a[0];
+        float g = mn(1, mx(0, tex(F->hill, x / a[0] * .92f, y / a[0] * .92f))); g = powf(g, a[2]) * (1 - fabsf(a[4]) * r * r); if (g < 0) g = 0;
         if (a[3] > 0) { float s = g * a[3], f = floorf(s); s -= f; g = (f + mn(1, s * 5)) / a[3]; }
-        return mx((z - a[1] * (.08f + .92f * g)) * .16f, (r - 1) * a[0]); }
+        return mx((z - a[1] * (.08f + .92f * g)) * .16f, (ed - 1) * a[0]); }
     default: { float r = sqrtf(x * x + y * y); return mx(mx(r - a[0], a[1] - r), fabsf(z) - a[2]); }
     }
 }
@@ -98,14 +113,14 @@ static void raster(int K, void *arg)
         int id[256], m = 0; float x = (I_ + S / 2 - half) * GH, y = (J_ + S / 2 - half) * GH, z = (K + S / 2) * GH, rib = w[17] < z + 4 && w[18] > z - 4 ? w[15] : 0;
         warp(w, &x, &y, &z);
         int solid = 0;
-        for (int i = 0; i < P->n && m < 256; i++) { const float *p = P->p[i].f; float e = p[0] == FLOW ? flows(P, J->F, x, y, z) : prim(p, J->F, x, y, z); if (e < rb + pad) { id[m++] = i; if (P->p[i].f[1] == 0) solid = 1; } }
+        for (int i = 0; i < P->n && m < 256; i++) { const float *p = P->p[i].f; float e = p[0] == SHARD ? shards(P, J->F, x, y, z) : p[0] == FLOW ? flows(P, J->F, x, y, z) : prim(p, J->F, x, y, z); if (e < rb + pad) { id[m++] = i; if (P->p[i].f[1] == 0) solid = 1; } }
         if (!solid) continue;
         for (int k = K; k < K + S && k < nz; k++) for (int j = J_; j < J_ + S; j++) {
             uint8_t *o = J->g->o + ((size_t)k * GN + j) * GN;
             for (int i = I_; i < I_ + S; i++) {
                 float d = 9, X = (i + .5f - half) * GH, Y = (j + .5f - half) * GH, Z = k * GH, X0 = X, Y0 = Y, Z0 = Z;
                 warp(w, &X, &Y, &Z);
-                for (int q = 0; q < m; q++) { const float *p = P->p[id[q]].f; float e = p[0] == FLOW ? flows(P, J->F, X, Y, Z) : prim(p, J->F, X, Y, Z); d = p[1] == 0 ? mn(d, e) : mx(d, -e); }
+                for (int q = 0; q < m; q++) { const float *p = P->p[id[q]].f; float e = p[0] == SHARD ? shards(P, J->F, X, Y, Z) : p[0] == FLOW ? flows(P, J->F, X, Y, Z) : prim(p, J->F, X, Y, Z); d = p[1] == 0 ? mn(d, e) : mx(d, -e); }
                 if (d < 4 && rib > 0 && Z0 > w[17] && Z0 < w[18]) { float f = Z0 / w[15]; f -= floorf(f); d += w[16] * (1 - fabsf(f - .5f) * 2); }
                 if (d < 6 && w[19] > 0) { float u = fabsf(X0) > fabsf(Y0) ? Y0 : X0; d -= w[19] * tex(J->F->tex[(int)w[20]], u / 50, (Z0 / w[0] - .5f) * 1.9f); }
                 float v = 127.5f - d * (255 / GH);
@@ -225,10 +240,10 @@ static int isle(Lay b, Isle *o, Lay p)
 /* ---------- carving ---------- */
 
 /* from the bottom up: a layer may only lean a little past the one under it, so ceilings turn into vaults and ledges into slopes.
- * keep: that many big gestures may break the rule; they are what gets a support. Returns how many did. */
-static int carve(const Lay *S, Lay *T, int nz, int keep)
+ * keep: that many big gestures (more than `big` mm3) may break the rule; they are what gets a support. Returns how many did. */
+static int carve(const Lay *S, Lay *T, int nz, int keep, float big)
 {
-    static Lay g; int back = 0; const int64_t BIG_ = (int64_t)(2200 / (GH * GH * GH));
+    static Lay g; int back = 0; const int64_t BIG_ = (int64_t)(big / (GH * GH * GH));
     memcpy(T[0], S[0], sizeof(Lay));
     for (int k = 1; k < nz; k++) { grown(T[k - 1], g, k & 1 ? R1 : R15, 1); EACH(T[k], AT(S[k]) & AT(g)); }
     Parts P;
@@ -305,6 +320,34 @@ static int hold(Lay *T, int nz)
     return legs;
 }
 
+/* whatever begins in mid-air, in this layer */
+static int starts(const Lay *T, int k, Lay o)
+{
+    static Lay rem, p; Isle s; int n = 0; memset(o, 0, sizeof(Lay)); memcpy(rem, T[k], sizeof(Lay));
+    while (memset(p, 0, sizeof(p)), isle(rem, &s, p)) { int on = 0; for (int y = 0; y < GN && !on; y++) for (int i = 0; i < WD; i++) if (p[y][i] & T[k - 1][y][i]) { on = 1; break; } if (!on) { EACH(o, AT(o) | AT(p)); n++; } }
+    return n;
+}
+/* a tip that hangs in the air would need a tiny support under it: it's cut flat where it's 30 mm2 wide, so one plain support carries it well */
+static void blunt(Lay *T, int nz)
+{
+    static Lay o, p; Isle s;
+    for (int k = 1; k < nz; k++) if (starts((const Lay *)T, k, o)) while (memset(p, 0, sizeof(p)), isle(o, &s, p)) if (s.n * GH * GH < 30) EACH(T[k], AT(T[k]) & ~AT(p));
+}
+
+/* and what stands on the plate on a mere point gets a proper footing: straight down from where it's 40 mm2 wide */
+static void footing(Lay *T, int nz)
+{
+    static Lay l, p, r, w; Isle s, u; memcpy(l, T[0], sizeof(Lay));
+    while (memset(p, 0, sizeof(p)), isle(l, &s, p)) {
+        if (s.n * GH * GH >= 40) continue;
+        for (int q = 2; q <= 14 && q < nz; q += 2) {
+            int done = 0; memcpy(r, T[q], sizeof(Lay));
+            while (!done && (memset(w, 0, sizeof(w)), isle(r, &u, w))) { int on = 0; for (int y = 0; y < GN && !on; y++) for (int i = 0; i < WD; i++) if (w[y][i] & p[y][i]) { on = 1; break; } if (on && u.n * GH * GH >= 40) { for (int k = 0; k < q; k++) EACH(T[k], AT(T[k]) | AT(w)); done = 1; } }
+            if (done) break;
+        }
+    }
+}
+
 /* how far it can be tilted before it falls over, degrees */
 static float tip(const Lay *T, int nz)
 {
@@ -329,24 +372,29 @@ static void foot(Lay *T)
     }
 }
 
+static int now_way;                                     /* for the one worker: what the judge allows and how much is softened depends on the way */
 static void judge(const Lay *T, int nz, Verdict *v)
 {
     int legs = v->legs; memset(v, 0, sizeof(*v)); v->legs = legs;
     static int16_t free_[GN * GN], when[GN * GN], who[GN * GN]; static int up[4096]; static Lay g, far, f5, p, o;
-    static const int R25[3] = { 2, 2, 2 };
+    static const int R25[3] = { 2, 2, 2 }, R30[4] = { 3, 2, 2, 0 };
     memset(free_, 0, sizeof(free_)); memset(when, 0x80, sizeof(when));
-    double vox = 0, sup = 0, trap = 0, thin = 0, scrag = 0; int ns = 0, wide = 0;
+    double vox = 0, sup = 0, trap = 0, thin = 0, scrag = 0; int ns = 0, wide = 0, tight = 0;
     for (int k = 0; k < nz; k++) {
         int c = count(T[k]); vox += c;
         if (c && k) {
-            grown(T[k - 1], g, R26, 2); EACH(far, AT(T[k]) & ~AT(g));
-            if (any(far)) {
-                grown(far, f5, R25, 2); EACH(f5, AT(f5) & AT(T[k]));
+            grown(T[k > 1 ? k - 2 : 0], g, k > 1 ? R30 : R26, k > 1 ? 3 : 2); EACH(far, AT(T[k]) & ~AT(g) & ~AT(T[k - 1]));      /* flatter than about 34 degrees: there Bambu Studio puts a support too */
+            static Lay air; if (any(far)) {
+                starts(T, k, air); grown(far, f5, R25, 2); EACH(f5, (AT(f5) & AT(T[k])) | AT(air));
                 for (int y = 0; y < GN; y++) for (int i = 0; i < WD; i++) { uint64_t w = f5[y][i]; while (w) { int b = __builtin_ctzll(w); w &= w - 1; if (free_[y * GN + i * 64 + b] <= 4) f5[y][i] &= ~(1ULL << b); } }
                 Isle s;
                 for (;;) {
                     memset(p, 0, sizeof(p)); if (!isle(f5, &s, p)) break;
-                    if (s.n * GH * GH < 7) continue;     /* smaller than about 2.5 x 2.5 mm just bridges */
+                    for (int low = 6; low <= 16; low += 10) if (k >= low) {     /* can a hand, or pliers, get at that support? Its place must be 7 mm wide or more */
+                        static Lay a, b, open_; grown(T[k - low], a, R5, 5); grown(a, b, R26, 2); EACH(a, ~AT(b)); grown(a, b, R5, 5); grown(b, open_, R26, 2); if (low > 6) EACH(a, AT(p) & ~AT(open_) & ~AT(T[k - low])); else EACH(a, AT(p) & ~AT(open_)); tight += count(a);      /* (a crack 3 mm high is no place for one either) */
+                    }
+                    int hung = 0; for (int y = 0; y < GN && !hung; y++) for (int i = 0; i < WD; i++) if (p[y][i] & air[y][i]) { hung = 1; break; }
+                    if (s.n * GH * GH < 7 && !hung) continue;     /* smaller than about 2.5 x 2.5 mm just bridges */
                     if (s.n * GH * GH > 350) wide = 1;    /* a ceiling this wide isn't "one support", it's a scaffold */
                     int me = -1;
                     for (int y = 3; y < GN - 3; y++) for (int i = 0; i < WD; i++) { uint64_t w = p[y][i]; while (w) {
@@ -367,7 +415,7 @@ static void judge(const Lay *T, int nz, Verdict *v)
     for (int i = 0; i < ns; i++) if (up[i] == i) v->spots++;
     v->support = (float)(15 * sup / vox); v->trapped = (float)(15 * trap / vox); v->thin = (float)(200 * thin / vox); v->scrag = (float)(200 * scrag / vox);
     v->base = count(T[0]) * GH * GH / 100; v->cm3 = (float)(vox * GH * GH * GH / 1000); v->tip = tip(T, nz);
-    v->good = !wide && v->support < 6 && v->spots <= 3 && v->trapped < 1.8f && v->tip >= 12 && v->thin < 1.5f && v->scrag < 26 && v->legs <= 8 && v->base > 4 && v->cm3 > 34 && v->cm3 < 420;
+    v->good = !wide && tight * GH * GH < 1.5f && v->support < 6 && v->spots <= 2 && v->trapped < 1.8f && v->tip >= 12 && v->thin < 1.5f && v->scrag < (now_way == SLICE ? 101 : 34) && v->legs <= 8 && v->base > 4 && v->cm3 > 34 && v->cm3 < 420;
 }
 
 /* ---------- is it strong? ---------- */
@@ -441,6 +489,28 @@ static int snaps(const Lay *T, int nz)
     free(top_); free(area); parts_free(&P);
     return bad;
 }
+/* while it's printed: does anything tall and thin sway under the nozzle? From the ground up, every part of a layer is a springy
+ * beam on top of what carries it. Pushed with half a newton it may give a quarter of a millimetre */
+static int wobbles(const Lay *T, int nz)
+{
+    enum { M = 120, ST = 2 }; typedef struct { double a, b, c; int kids; } Beam; static Beam was[M], now[M]; static uint8_t id[2][GN * GN]; static Lay l, p; int nw = 0; const float E = 2800, F = .5f;
+    for (int k = 0, q = 0; k < nz; k += ST, q ^= 1) {
+        uint8_t *me = id[q], *old = id[!q]; memset(me, 0, sizeof(id[0])); memcpy(l, T[k], sizeof(Lay)); int n = 0; Isle s; double z = k * GH;
+        while (n < M - 1) {
+            memset(p, 0, sizeof(p)); if (!isle(l, &s, p)) break;
+            if (s.n < 8 && k) continue;
+            double sxx = 0, syy = 0, sxy = 0, cx = (double)s.sx / s.n, cy = (double)s.sy / s.n; static int seen[M]; memset(seen, 0, sizeof(seen));
+            for (int y = 0; y < GN; y++) for (int i = 0; i < WD; i++) { uint64_t w = p[y][i]; while (w) { int x = i * 64 + __builtin_ctzll(w), g = y * GN + x; w &= w - 1; sxx += (x - cx) * (x - cx); syy += (y - cy) * (y - cy); sxy += (x - cx) * (y - cy); me[g] = (uint8_t)(n + 1); if (k) seen[old[g]]++; } }
+            double half = (sxx + syy) / 2, r = sqrt((sxx - syy) * (sxx - syy) / 4 + sxy * sxy), I = (half - r + s.n / 12.) * GH * GH * GH * GH, soft = 0; Beam b = { 0, 0, 0, 0 };      /* its weakest direction */
+            for (int i = 1; i <= nw; i++) if (seen[i]) { const Beam *o = was + i; double give = z * z * o->a - 2 * z * o->b + o->c, f; if (!soft) { b = *o; soft = give + 1e-9; } else { f = give / (give + soft); if (give < soft) b = *o; else f = soft / (give + soft), f = 1 - f; b.a *= f; b.b *= f; b.c *= f; soft *= f; } }       /* carried by two: stiffer */
+            double e = ST * GH / (E * I); b.a += e; b.b += e * z; b.c += e * z * z;
+            if (F * (z * z * b.a - 2 * z * b.b + b.c) > .25) return 1;
+            now[++n] = b;
+        }
+        nw = n; memcpy(was, now, sizeof(was));
+    }
+    return 0;
+}
 /* holes that go right through: dots - pairs + squares - cubes = 1 - holes, for a single piece */
 static int holes(const Lay *T, int nz)
 {
@@ -496,23 +566,29 @@ int solid_make(const Plan *P, const Photo *F, Grid *g, Verdict *v, volatile int 
     if (!parts((const Lay *)S, nz, &Q)) goto end;        /* crumbs go, big loose parts stay */
     for (int i = 0; i < Q.n; i++) if (Q.vol[root(Q.r, i)] < 900) run_set(S[Q.r[i].z], Q.r + i, 0);
     parts_free(&Q);
+    Lay *C = malloc(nz * sizeof(Lay)); if (!C) goto end;
     for (int keep = 1; keep >= 0 && !*cancel; keep--) {
-        int back = carve((const Lay *)S, T, nz, keep), gr = 0;
-        v->legs = hold(T, nz);
-        if (!count(T[0])) goto end;
-        trim(T, nz);
-        if (!parts((const Lay *)T, nz, &Q)) goto end;
+        int back = carve((const Lay *)S, C, nz, keep, 2200), gr = 0;
+        trim(C, nz);
+        carve((const Lay *)C, T, nz, 4 * keep, 350);     /* the big gestures stay, but every little ledge that would need its own fiddly support becomes a slope */
+        v->legs = now_way == PIECES || now_way == SLICE ? 0 : hold(T, nz);      /* (their big gestures get one plain support in the printer instead: legs would show) */
+        if (!count(T[0])) { free(C); goto end; }
+        if (!parts((const Lay *)T, nz, &Q)) { free(C); goto end; }
         for (int i = 0; i < Q.n; i++) if (Q.r[i].up == i && Q.ground[i] && Q.vol[i] > 200) gr++;
         parts_free(&Q);
         if (gr > 1 || tip((const Lay *)T, nz) < 14) foot(T);
-        if (!parts((const Lay *)T, nz, &Q)) goto end;     /* the biggest piece is the object */
+        memcpy(C, T, nz * sizeof(Lay)); carve((const Lay *)C, T, nz, 4 * keep, 350);     /* (once more: also where the legs meet the object) */
+        blunt(T, nz); footing(T, nz);
+        int hung = 0; if (now_way == SLICE) for (int k = 1; k < nz && !hung; k++) { static Lay o; hung = starts((const Lay *)T, k, o); }     /* (a thin sheet that hangs in the air: no) */
+        if (!parts((const Lay *)T, nz, &Q)) { free(C); goto end; }     /* the biggest piece is the object */
         int b = -1; for (int i = 0; i < Q.n; i++) if (Q.r[i].up == i && (b < 0 || Q.vol[i] > Q.vol[b])) b = i;
         for (int i = 0; i < Q.n; i++) if (root(Q.r, i) != b) run_set(T[Q.r[i].z], Q.r + i, 0);
         parts_free(&Q);
-        judge((const Lay *)T, nz, v);
+        judge((const Lay *)T, nz, v); if (hung) v->good = 0;
         ok = 1;
         if (v->good || !back) break;
     }
+    free(C);
     if (ok && v->good) {
         static Lay e, m;
         for (int k = 0; k < nz; k++) {                   /* the object's own soft edge, or a full dot where it was carved or grown */
@@ -521,7 +597,7 @@ int solid_make(const Plan *P, const Photo *F, Grid *g, Verdict *v, volatile int 
             for (int y = 0; y < GN; y++) for (int x = 0; x < GN; x++, o++) if (get(T[k], x, y)) { if (*o < 128) *o = 255; } else if (!get(m, x, y)) *o = 0; else if (*o >= 128) *o = 110;
         }
         SJob s = { g->o, nz };
-        for (int r = 0; r < 2; r++) { par(nz, soft_xy, &s); par(GN, soft_z, &s); }
+        for (int r = now_way == PIECES || now_way == SLICE; r < 2; r++) { par(nz, soft_xy, &s); par(GN, soft_z, &s); }
         /* softening can cut a thin neck: once more only the biggest piece */
         for (int k = 0; k < nz; k++) bits_of(g->o + k * sl, T[k]);
         if (parts((const Lay *)T, nz, &Q)) {
@@ -530,7 +606,7 @@ int solid_make(const Plan *P, const Photo *F, Grid *g, Verdict *v, volatile int 
             parts_free(&Q);
         }
         for (int k = 0; k < nz; k++) bits_of(g->o + k * sl, T[k]);
-        if (holes((const Lay *)T, nz) > 9 || hangs((const Lay *)T, nz) || snaps((const Lay *)T, nz)) v->good = 0;
+        if (holes((const Lay *)T, nz) > (now_way == SLICE ? 18 : 9) || hangs((const Lay *)T, nz) || snaps((const Lay *)T, nz) || wobbles((const Lay *)T, nz)) v->good = 0;
     }
 end:
     free(S); free(T);
@@ -566,7 +642,7 @@ void paint(Thing *t, const Photo *F, uint32_t seed)
     if (n && hsv_v(q[0]) < .35f && n > 1) { float x[3]; memcpy(x, q[0], 12); memcpy(q[0], q[n - 1], 12); memcpy(q[n - 1], x, 12); }
     if (n < 2) { static const float pale[3] = { .95f, .93f, .88f }, ink[3] = { .2f, .22f, .26f }; memcpy(q[n], n && hsv_v(q[0]) > .9f && mn(q[0][0], mn(q[0][1], q[0][2])) > .8f ? ink : pale, 12); n++; }
     if (n < 2) { static const float red[3] = { .93f, .36f, .24f }; memcpy(q[n++], red, 12); }
-    float d = rf(&r), H = t->top; t->cuts = 0;
+    float d = rf(&r), H = t->top; t->cuts = 0; d = now_way == SLICE ? 0 : now_way == PIECES ? (d < .5f ? 0 : .2f) : now_way == MELT ? .2f : now_way == LIFT ? .9f : d;
 #define CUTAT(z, col_) do { float z_ = (z); float b_ = t->cuts ? t->cut[t->cuts - 1] + 1 : 1; t->cut[t->cuts] = floorf(mx(z_, b_) / .2f + .5f) * .2f; t->cuts++; t->col[t->cuts] = rgb_of(q[col_]); } while (0)
     t->col[0] = rgb_of(q[0]);
     if (d < .1f) { }
@@ -593,7 +669,7 @@ static int even(const Grid *g)
 
 int engine_make(const Photo *F, int way, uint32_t seed, Work *w, Grid *g, Thing *t)
 {
-    Plan *P = malloc(sizeof(Plan));
+    now_way = way; Plan *P = malloc(sizeof(Plan));
     if (!P) return 0;
     memset(t, 0, sizeof(*t)); g->o = NULL;
     for (int i = 0; i < 40 && !w->cancel; i++) {
@@ -602,7 +678,7 @@ int engine_make(const Photo *F, int way, uint32_t seed, Work *w, Grid *g, Thing 
         if (solid_make(P, F, g, &t->v, &w->cancel) && t->v.good) {
             memcpy(t->body, P->body, sizeof(t->body)); memcpy(t->rules, P->rules, sizeof(t->rules)); t->tries = i + 1;
             for (int k = g->nz - 1; k > 0; k--) { static Lay b; bits_of(g->o + (size_t)k * GN * GN, b); if (any(b)) { t->top = (k + .5f) * GH; break; } }
-            if (t->top < 62 || (way == FOLD && !even(g))) { free(g->o); g->o = NULL; continue; }      /* squashed flat: not worth a print */
+            if (t->top < (way == LIFT ? 30 : 62) || (way == FOLD && !even(g))) { free(g->o); g->o = NULL; continue; }      /* squashed flat: not worth a print */
             paint(t, F, seed);
             free(P);
             return 1;

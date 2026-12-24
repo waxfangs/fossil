@@ -14,8 +14,8 @@ A TrimUI Brick Pro app: a photo becomes a printable abstract object. What it doe
 | File | What it does |
 |---|---|
 | photo.c | reads the picture: six colours, patches (they become cut-outs), light and dark |
-| body.c | thinks up a shape. Every way has its own: `rise` (6 kinds), `sheets` (6 forms, 4 ways of cutting, always a spine put back after the cuts), `mended` (9 old bodies, broken), `fold` (tower, castle, crown), `melt` (statue, pair, gathering, parting, veil). Then at most one rule |
-| solid.c | dots (0.5 mm), carving, legs, the judge, colours, the mesh. `carve` turns ceilings into vaults, `judge` counts supports, `v->good` is the pass mark. `trim` takes splinters off; `hangs`, `snaps` and `holes` look at the finished dots |
+| body.c | thinks up a shape. Every way has its own: `rise` (6 kinds), `sheets` (6 forms, 4 ways of cutting, always a spine put back after the cuts), `smash` (two big forms in the same steep cracks, the chunks moved and turned), `fold` (tower, castle, crown), `melt` (statue, pair, gathering, parting, veil). Then at most one rule |
+| solid.c | dots (0.5 mm), carving, legs, the judge, colours, the mesh. `carve` turns ceilings into vaults, `judge` counts supports, `v->good` is the pass mark. `trim` takes splinters off; `hangs`, `snaps`, `wobbles` and `holes` look at the finished dots. `carve` runs three times: big gestures stay, little ledges become slopes. `blunt` cuts hanging tips flat, `footing` widens what stands on a point |
 | look.c | live drawing: light and shade are baked once for 24 places of the sun, then it's only triangles |
 | show.c | the five ways, moment by moment. FOLD and MELT borrow SLICE's buffers, so they need no memory of their own |
 | store.c | kept objects: STL/ to print, things/ to show them again, collected.txt: which ones a computer already has |
@@ -24,6 +24,8 @@ A TrimUI Brick Pro app: a photo becomes a printable abstract object. What it doe
 | cam, video, input, gfx, sound, qr, log, mesh | from SCANNER (and Raster, DROP before it) |
 
 ## Good to know
+- The ways must look different from across a table: LIFT a little world, wide and low; SLICE thin sheets with air, one colour; PIECES big sharp chunks caught mid-fall; FOLD mirrored; MELT cloth that pools on the ground, no foot. The owner chose this from a mockup (24 Dec 2026).
+- Prints may become gifts or be sold: supports are fine if they are few, big and easy to reach, never in a gap or under a tiny tip.
 - The way numbers (shape.h) are written into every kept object: only add at the end.
 - `Photo.hill` always goes from 0 to 1, also for dark or empty photos: LIFT's heights come from it.
 - FOLD's number of sides comes from the seed (`fold_sides`), so the mirror on screen and the object have the same; it's kept in `Thing.rules`.
@@ -39,7 +41,7 @@ A TrimUI Brick Pro app: a photo becomes a printable abstract object. What it doe
 
 ## Testing without the hardware
 - `make many && ./many - 8 photos/*.ppm`: are they all printable? 1200 of 1200 were (30 photos, also black, white, noise; `test/photos.py folder many`). WAY=3: only that way.
-- `make joints`, `./many folder ...`, `./joints folder/*.grid`: weak necks, what could snap off, wide ceilings, holes. Shares nothing with the app's own judge. 0 of 1200.
+- `make joints`, `./many folder ...`, `./joints folder/*.grid`: weak necks, what could snap off, wide ceilings, holes, supports as a slicer sees them (and whether they are in a gap), swaying while printing. Shares nothing with the app's own judge. 24 Dec 2026, last version, 90 of every way: none weak, swaying, or with an awkward support. Without supports: LIFT 90, SLICE 89, PIECES 54, FOLD 90, MELT 87; the others need one or two. A ceiling up to 3.5 x 3.5 mm in a crack is not counted: it bridges.
 - `make sheet && ./sheet out.ppm 7 1 photos/*.ppm`: a page full of objects, to see whether they vary.
 - `make NOSDL=1 pretend && python3 test/app.py <photos> <folder>`: the whole app with picture files and a list of buttons, screens as pictures. SLOW=1.6 for slow computers.
 - `sh test/sendtest.sh`: the page and the zips with curl; HUGE=1 also more than 4 GB.
@@ -49,7 +51,7 @@ A TrimUI Brick Pro app: a photo becomes a printable abstract object. What it doe
 - `-ffast-math` may round the same sum differently in a test and right after it. So limit the whole number used as an index, not the float.
 
 ## Where it stands
-0.4.0: five ways, each with its own shapes; stronger checks; FOLD and MELT form in their own way. Tried with objects kept by 0.3.0. Not yet sliced or printed.
+0.4.0: five ways, far apart from each other; stronger checks; FOLD and MELT form in their own way. Tried with objects kept by 0.3.0. Not yet sliced or printed.
 0.3.0: keeping goes straight back to the camera; the table has Send, one code and address for everything; the page is a catalogue with "Get the new ones". Tried with objects kept by 0.2.0. Not yet on a real Brick Pro.
 0.2.0: tidied up. Buttons wait a moment on a new screen (`calm`), so eager hands don't skip the code; "Keeping it" shows before the card is written; Done goes back to the table if you came from there; stopping also stops light and shade; a chime when the object is ready; old logs are kept.
 0.1.0: the first whole one. Never yet run on a real Brick Pro, never sliced or printed. First things to look at in fossil-log.txt there:

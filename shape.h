@@ -21,14 +21,17 @@ void photo_read(Photo *p, const uint8_t *rgb, int w, int h);
 enum { LIFT, SLICE, PIECES, FOLD, MELT, WAYS };      /* the five ways: kept objects remember these numbers */
 
 /* one building block: numbers for solid.c */
-enum { BOX, CYL, TOR, CUT, STAR, ARCH, ELL, CAP, STAIR, GEAR, TUBE, HILL, FLOW };
+enum { BOX, CYL, TOR, CUT, STAR, ARCH, ELL, CAP, STAIR, GEAR, TUBE, HILL, FLOW, SHARD };
 #define PF 20
 typedef struct { float f[PF]; } Prim;    /* type, 1: takes away, -, place xyz, turn 3x3 (world to its own), five sizes */
 #define MAX_PRIM 760
 /* MELT: up to four columns that run together. Each has five places on its way up, and between them one of the photo's patches turns into the next */
 #define KEYS 5
 typedef struct { float z[KEYS], size[KEYS], flat[KEYS], turn[KEYS], x[KEYS], y[KEYS]; int tex[KEYS], folds, end; float deep, drift; } Stream;     /* flat: how far it's pulled out to a sail. end: how the top is finished */
-typedef struct { Prim p[MAX_PRIM]; int n; Stream s[4]; int ns; float w[24]; float H; char body[24], rules[40]; } Plan;
+/* PIECES: two forms, and up to nine chunks: each one's point, how far moved and turned, and which form it is of */
+typedef struct { float s[3], off[3], m[9]; int form; } Chunk;
+typedef struct { Prim form[2]; Chunk c[9]; int n; float gap, core; } Broken;
+typedef struct { Prim p[MAX_PRIM]; int n; Broken b; Stream s[4]; int ns; float w[24]; float H; char body[24], rules[40]; } Plan;
 int  fold_sides(uint32_t seed);          /* how often FOLD mirrors, for engine_make's seed: the same on screen as in the object */
 void plan_make(Plan *P, const Photo *F, int way, uint32_t seed);
 

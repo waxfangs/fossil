@@ -30,9 +30,10 @@ TAKE THEM TO YOUR LAPTOP
   Collected objects stay on the Brick until you delete them there.
 
 PRINTING
-  The files are also in Apps/FOSSIL/STL. They are in mm, 6 to 14 cm tall, standing on their flat side.
+  The files are also in Apps/FOSSIL/STL. They are in mm, 3 to 14 cm tall, standing on their flat side.
   The app checks every object before you see it: it stands by itself, it's one solid piece, nothing hangs by a thin neck, and it
-  needs no supports or only a few. The screen says how many. If it says some, turn on supports in Bambu Studio.
+  needs no supports, or one or two you can easily reach. The screen says how many. If it says some, turn on supports in
+  Bambu Studio: tree supports, on build plate only if it lets you.
   Another object is made quietly if one isn't good enough.
   The colours you see change only with height. To print them, add colour changes at those heights in Bambu Studio. The
   STL itself has no colours.
